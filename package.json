@@ -1,0 +1,25 @@
+{
+  "name": "pocket-ai-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit",
+    "deploy:local": "wrangler deploy -c wrangler.local.toml",
+    "dev:local": "wrangler dev -c wrangler.local.toml"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.168.0"
+  },
+  "version": "0.1.0",
+  "description": "Your own free AI backend on Cloudflare Workers: Gemini transcribe, voice chat, speech and notes history.",
+  "license": "MIT"
+}

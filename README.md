@@ -1,0 +1,327 @@
+# Pocket AI Server
+
+Your own free AI backend, running on your own Cloudflare account.
+
+Pocket AI Server is a small [Cloudflare Worker](https://developers.cloudflare.com/workers/) that
+sits between your devices and Google Gemini. It turns speech into clean notes, holds short voice
+conversations, reads replies aloud and keeps a searchable history of everything, all on free plans.
+
+```
+watch / phone app ──(device token)──▶ your Worker ──(your Gemini key)──▶ Gemini
+                                          ├── backup: Cloudflare Workers AI
+                                          ├── KV: settings, token hashes, usage
+                                          └── D1: notes history
+```
+
+- **Your key stays on your Worker.** Your Gemini API key never goes onto a device or into an app.
+  Each device gets its own token, and you can revoke it at any time.
+- **One Worker per person.** You deploy your own copy. Nothing is hosted for you, and nobody else
+  sees your data.
+- **$0.** It uses the Cloudflare Workers free plan, the Workers AI free allowance and the Gemini API
+  free tier. On the free plan, Cloudflare stops at a limit and never bills you.
+- **No ads, no tracking, open source** (MIT).
+
+### Clients
+
+| Client | What it is |
+| --- | --- |
+| **DasOrb** | Custom firmware for the M5Stack StopWatch: push-to-talk voice chat, Transcribe, and recent notes on your wrist. |
+| **Memo** | An iPhone app for your notes history, recording and voice chat. It can also pair your watches. |
+| **Any browser** | The Worker's own `/history` page, for reading, searching and exporting your notes. |
+
+Building your own client? The HTTP API is documented in [API.md](API.md).
+
+---
+
+## Contents
+
+1. [What you need](#what-you-need)
+2. [Set it up](#set-it-up)
+3. [Connect your devices](#connect-your-devices)
+4. [Features](#features)
+5. [Configuration](#configuration)
+6. [Security and privacy](#security-and-privacy)
+7. [Updating](#updating)
+8. [Logs](#logs)
+9. [Revoke, reset or remove](#revoke-reset-or-remove)
+10. [Free plan limits](#free-plan-limits)
+11. [Troubleshooting](#troubleshooting)
+12. [Developing](#developing)
+13. [Project layout](#project-layout)
+
+---
+
+## What you need
+
+- A free **Cloudflare account**: <https://dash.cloudflare.com/sign-up>
+- A free **Gemini API key** from Google AI Studio: <https://aistudio.google.com/apikey>
+- **Node.js 22.12 or newer** and **git** on your computer.
+  - macOS with Homebrew: `brew install node@22`. If your default `node` is older, run
+    `export PATH="$(brew --prefix node@22)/bin:$PATH"` first.
+  - Windows and Linux: <https://nodejs.org>
+
+You don't need a credit card, a domain or a server.
+
+## Set it up
+
+About ten minutes, once.
+
+```sh
+git clone https://github.com/probaldas/pocket-ai-server.git
+cd pocket-ai-server
+npm install
+npx wrangler login      # opens Cloudflare in your browser; allow access
+npx wrangler deploy
+```
+
+On the first deploy, Wrangler (Cloudflare's command-line tool) creates the two storage spaces the
+Worker needs on your account: a **KV namespace** for settings, and a **D1 database** called
+`pocket-ai-history` for your notes. It may write their ids into `wrangler.toml`. Keep those ids;
+they aren't secrets.
+
+When it finishes, the deploy prints your Worker's address:
+
+```
+https://pocket-ai-server.<your-subdomain>.workers.dev
+```
+
+Open it in a browser. A page that says **"Your Worker is running"** means it worked. That address is
+what you give your devices. It isn't a secret, but there's no need to post it publicly.
+
+**Adding the Gemini key.** You don't paste the key into any file. You give it to the Worker the
+first time you connect a device (see the next section), and the Worker checks it with Google before
+saving it. If you'd rather set it from the command line, you can:
+
+```sh
+npx wrangler secret put GEMINI_API_KEY
+```
+
+A key set this way wins over one pasted on a page, and the pages can't change it.
+
+> **Want a different Worker name?** The name is part of the address. Change `name` in
+> `wrangler.toml` before your first deploy. If you change it later, you get a new address and every
+> device has to be set up again.
+
+## Connect your devices
+
+### DasOrb watch
+
+1. On the watch, open **AI › Set up**. It shows a QR code with the address of the watch's own
+   setup page.
+2. Scan it with your phone, on the same Wi-Fi as the watch, and type in your Worker's address.
+3. The watch checks that the address really is a Pocket AI Server, then shows a second QR code
+   with a 6-digit setup code.
+4. Scan that, and paste your Gemini key on the page that opens. **Or**, if you use Memo, scan it
+   in Memo's Watch tab instead. Memo approves the watch for you, without the key.
+5. The watch picks up its device token within a couple of seconds, and you're done.
+
+Pairing more watches works the same way, but the page only accepts **the same key** you used the
+first time. Strangers who see a setup code can't take over your Worker.
+
+### Memo (iPhone)
+
+Open Memo, choose **Set it up**, then enter your Worker's address and your Gemini key. On a fresh
+Worker, the first key Google accepts is saved. After that, signing in needs the same key.
+Memo keeps a session token in the Keychain, not the key.
+
+Signed in on the iPhone, you can also sign in Memo on your Mac from the app, without typing the key
+again.
+
+### A browser
+
+On the watch, open **AI › Recent** and choose **All on phone**. Scan the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
+
+## Features
+
+### Transcribe
+
+Record up to 2 minutes on the watch, or longer in Memo. The Worker returns a short **title**, the
+**original** words, and a **clean** version without filler words and false starts. You can choose
+the fast model (`lite`) or the better one (`flash`).
+
+### Live voice chat
+
+Push to talk. The Worker sends back what it heard and a short spoken reply. It remembers about ten
+minutes of the conversation. Text comes first, so captions show up straight away. The audio is a
+second call.
+
+### Speech
+
+Any text up to 1,500 characters, read aloud with a Gemini voice (24 kHz WAV).
+
+### Backup when Gemini is busy
+
+The Gemini free tier has small daily limits. When Gemini is out of quota or down, the Worker can
+fall back to Cloudflare Workers AI, which has its own free allowance. It uses Whisper for speech to
+text, Llama for chat and Deepgram Aura for speech. Every response says which one answered
+(`provider`). Turn this off with `FALLBACK = "off"`.
+
+### Notes history
+
+Every Transcribe result and Live chat is saved as **text**, never audio, in your own D1 database.
+
+- A Live chat is one item, and each new question is added to it. Gemini gives it a title.
+- The watch shows the last 20. Memo and the `/history` page show everything, grouped by day, with
+  search, a Live/Transcribe filter, Clean/Original, copy, share, rename, delete and export
+  (`.md`, `.txt` or `.json`).
+- **Auto-delete**: Never, 7, 30 or 90 days (30 by default). A nightly job runs at 03:30 UTC.
+- Turn saving off and nothing new is saved. The AI keeps working.
+- Each watch sees only its own notes. You, signed in as the owner (Memo), see everything, and each
+  item says where it came from.
+- History is optional. Remove the `[[d1_databases]]` block from `wrangler.toml` and the AI still
+  works without it.
+
+## Configuration
+
+Everything lives in `wrangler.toml`. Change a value, then run `npx wrangler deploy`. Devices never
+need an update.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `ASSISTANT_NAME` | `Pocket AI` | The name the Live assistant answers to. |
+| `MODEL_LITE` | `gemini-3.5-flash-lite` | The fast model (`?model=lite`, the default). |
+| `MODEL_FLASH` | `gemini-3.8-flash` | The better model (`?model=flash`). |
+| `MODEL_TTS` | `gemini-3.8-flash-lite-tts` | Text to speech. |
+| `TTS_VOICE` | `Kore` | The default Gemini voice. |
+| `LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS` | `500`, `20`, `15` | Rough free daily limits. They only drive the usage meter; Google enforces the real ones. |
+| `FALLBACK` | `on` | Use Workers AI when Gemini is unavailable. `on` or `off`. |
+| `FALLBACK_STT`, `FALLBACK_LLM`, `FALLBACK_TTS`, `FALLBACK_VOICE` | Whisper large v3 turbo, Llama 3.1 8B, Aura 2, `luna` | The backup models. |
+
+Model names change often. Check the current ones at <https://ai.google.dev/gemini-api/docs/models>
+and <https://developers.cloudflare.com/workers-ai/models/>.
+
+Secrets (set with `npx wrangler secret put <NAME>`, never in a file):
+
+| Secret | What it does |
+| --- | --- |
+| `GEMINI_API_KEY` | Optional. Sets the key here instead of on a setup page. |
+
+### Your own settings without touching `wrangler.toml`
+
+If you want to keep the tracked `wrangler.toml` unchanged (for example, to use an existing Worker
+name or existing KV and D1 ids), copy it to `wrangler.local.toml`. That file is gitignored. Edit it,
+then use:
+
+```sh
+npm run deploy:local     # npx wrangler deploy -c wrangler.local.toml
+npm run dev:local
+```
+
+## Security and privacy
+
+- **The Gemini key** is stored in your Worker's KV, or as a Cloudflare secret. It's never sent back
+  out, logged, or stored on a device.
+- **Device tokens** (`pai_dev_…`) and **app sessions** (`pai_app_…`) are random 256-bit values.
+  The Worker stores only their SHA-256 hashes, so even someone who could read your KV or D1
+  couldn't use them. Deleting a hash revokes that device at once.
+- **Taking over a Worker is hard.** The first key is saved. After that, a new device pairs only by
+  proving it knows the same key, or by being approved from Memo while you're signed in. Only a page
+  opened by an already-paired watch can change the key or unpair watches. Five wrong tries end a
+  setup code, and setup codes last 10 minutes.
+- **Owner sign-in** compares key hashes in constant time and allows 5 wrong tries per address per
+  15 minutes, and 30 an hour overall. Addresses are stored hashed.
+- **Browser sessions** use a `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`.
+  The one-time sign-in code is used up by the page's own POST, not by opening the link, so link
+  previews can't burn it.
+- **Logs** hold timings, token counts and error codes, never prompts, transcripts or keys.
+  Cloudflare shows the `Authorization` header as `REDACTED`.
+- **What Google sees.** Audio and text go to Gemini to be processed. Google's free-tier terms let
+  Google review free-tier prompts, so don't dictate passwords or anything you'd regret.
+
+## Updating
+
+```sh
+cd pocket-ai-server
+git pull
+npm install
+npx wrangler deploy
+```
+
+Your key, devices and history live in your Cloudflare account, not in the code, so an update keeps
+them. If `git pull` complains about `wrangler.toml`, keep your own ids, or move your settings into
+`wrangler.local.toml` (see above).
+
+## Logs
+
+Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
+
+- Dashboard: **Workers & Pages › pocket-ai-server › Observability**
+- Live in a terminal: `npx wrangler tail`
+
+## Revoke, reset or remove
+
+- **One watch**: from the watch, **AI › Configure** opens a page that lists paired watches, with an
+  Unpair button. Memo's Watch tab can unpair too. Unpairing from the watch itself also deletes its
+  history; unpairing from Memo keeps it.
+- **A signed-in phone or browser**: in the history settings, sign it out.
+- **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV:
+  ```sh
+  npx wrangler kv key list --binding KV --remote
+  npx wrangler kv key delete --binding KV --remote "cfg:gemini_key"
+  ```
+  Then delete the key in Google AI Studio and make a new one.
+- **All history**: **Delete all** in the history settings, or
+  `npx wrangler d1 execute pocket-ai-history --remote --command "DELETE FROM items"`.
+- **Remove the Worker completely**: `npx wrangler delete`, then delete the KV namespace and D1
+  database in the Cloudflare dashboard.
+
+## Free plan limits
+
+| What | Free allowance | What it means here |
+| --- | --- | --- |
+| Gemini API | Small, per model, changes often | The usage meter shows today's use. The backup takes over when it runs out. |
+| Workers requests | 100,000 a day | Far more than one person needs. |
+| Workers CPU | 10 ms per request | Waiting for Gemini doesn't count. Audio is encoded with native code to stay inside it. |
+| KV writes | 1,000 a day | Each AI request does at most one KV write. |
+| D1 | 5 GB, 100,000 row writes a day | A note is 2 to 3 KB, so that's over a million notes. |
+| Workers AI | 10,000 neurons a day | Enough for a good number of backup requests. |
+
+## Troubleshooting
+
+| You see | Do this |
+| --- | --- |
+| The watch says the address isn't a Pocket AI Server | Check the address starts with `https://` and opens the "running" page in a browser. |
+| `unpaired` | The device token was revoked or the Worker was reset. Set the device up again. |
+| `limit` | Gemini's free quota for today is used up and the backup is off or also out. Try again tomorrow (it resets at midnight Pacific time). |
+| `key_mismatch` on the setup page | This Worker already has a different key. Paste the same one, or change it from a paired watch. |
+| `no_history` | The D1 database isn't bound. Check the `[[d1_databases]]` block and deploy again. |
+| `npm install` or `wrangler` fails | Check `node -v` is 22.12 or newer. |
+| Transcribe is slow | Long recordings take a while on the free tier. Try `lite`, or a shorter recording. |
+
+## Developing
+
+```sh
+npm install
+npm test          # 45 tests with a fake Gemini, KV, D1 and Workers AI; no account needed
+npm run check     # TypeScript type check
+npx wrangler dev  # runs the Worker locally at http://localhost:8787
+```
+
+For a test device token in local development, keep it in `.dev-token` (gitignored).
+
+The HTTP API is a contract that devices in the field rely on. Read [API.md](API.md) before changing
+a route, a field or an error code. A breaking change needs a firmware or app release.
+
+## Project layout
+
+| File | What it is |
+| --- | --- |
+| `wrangler.toml` | The Worker's settings: name, storage, cron, models. |
+| `src/index.ts` | Router and the AI and pairing endpoints. |
+| `src/env.ts` | The `Env` type (bindings and settings), errors, JSON helper. |
+| `src/tokens.ts` | Setup codes and device tokens (hashes only). |
+| `src/gemini.ts` | Gemini calls: transcribe, live reply, text to speech. |
+| `src/workersai.ts` | The Workers AI backup. |
+| `src/audio.ts` | WAV helpers. |
+| `src/store.ts` | KV: the key, usage counters and the short Live context. |
+| `src/history.ts` | D1: tables, saving, search, sign-in codes, sessions, rate limits, clean-up. |
+| `src/history-api.ts` | History endpoints for watches, the page and apps. |
+| `src/setup-page.ts`, `src/history-page.ts` | HTML for the setup and history pages. |
+| `public/` | Styles, the history page script and the font. |
+| `test/` | `npm test`. |
+| `API.md` | The HTTP API. |
+
+## License
+
+[MIT](LICENSE). The Urbanist font in `public/` is by the Urbanist Project Authors, under the
+[SIL Open Font License 1.1](https://openfontlicense.org).

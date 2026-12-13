@@ -1,0 +1,66 @@
+# Pocket AI Server: a Cloudflare Worker on the free plan.
+# Think of this file as the Worker's Info.plist + build settings.
+# Nothing in here is secret. The Gemini key is pasted into the setup page
+# and lives in KV (or, optionally, `wrangler secret put GEMINI_API_KEY`).
+#
+# You don't need to create anything by hand: on the first `npx wrangler deploy`,
+# Wrangler creates the KV namespace and the D1 database below on your account
+# and writes their ids back into this file. Those ids are not secrets.
+#
+# Running a Worker under a different name or with existing KV/D1? Copy this file
+# to wrangler.local.toml (gitignored), edit it, and deploy with
+#   npx wrangler deploy -c wrangler.local.toml
+
+name = "pocket-ai-server"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# The phone pages' stylesheets, script and font (served as static files, free).
+[assets]
+directory = "public"
+
+# Key-value storage: Gemini key, device tokens (hashed), pairing codes, usage.
+[[kv_namespaces]]
+binding = "KV"
+
+# AI history: D1, Cloudflare's free SQLite (5 GB, 100,000 row writes a day).
+# The tables are created automatically on first use. Remove this block to turn
+# history off; the AI still works.
+[[d1_databases]]
+binding = "DB"
+database_name = "pocket-ai-history"
+
+# Nightly history clean-up (auto-delete), 03:30 UTC. The free plan allows 5 cron triggers.
+[triggers]
+crons = ["30 3 * * *"]
+
+# Cloudflare Workers AI: the free backup (10,000 "neurons" a day).
+[ai]
+binding = "AI"
+
+[vars]
+# The name the Live voice assistant answers to.
+ASSISTANT_NAME = "Pocket AI"
+# Gemini model ids. Change them here and redeploy; devices never need an update.
+MODEL_LITE = "gemini-3.5-flash-lite"
+MODEL_FLASH = "gemini-3.8-flash"
+MODEL_TTS = "gemini-3.8-flash-lite-tts"
+TTS_VOICE = "Kore"
+# Rough free-tier daily limits, only used for the usage meter.
+LIMIT_LITE = "500"
+LIMIT_FLASH = "20"
+LIMIT_TTS = "15"
+# Use Workers AI when Gemini is out of quota or down: "on" or "off".
+FALLBACK = "on"
+FALLBACK_STT = "@cf/openai/whisper-large-v3-turbo"
+FALLBACK_LLM = "@cf/meta/llama-3.1-8b-instruct-fast"
+FALLBACK_TTS = "@cf/deepgram/aura-2-en"
+FALLBACK_VOICE = "luna"
+
+# Workers Logs (free: 200,000 log lines a day, kept 3 days), viewed in the
+# Cloudflare dashboard under Workers > pocket-ai-server > Observability. Like
+# Console.app for the Worker: our console.log lines plus one log per request.
+[observability]
+enabled = true
+head_sampling_rate = 1 # 1 = log every request (the default); 0.1 would log 10%

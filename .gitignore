@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+dist/
+.dev.vars
+.dev.vars.*
+.dev-token
+# Your own Worker settings (name, KV/D1 ids). See wrangler.toml.
+wrangler.local.toml
+.DS_Store

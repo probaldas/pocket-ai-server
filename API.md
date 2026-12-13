@@ -1,0 +1,179 @@
+# Pocket AI Server HTTP API
+
+API version: **1** (this document). It describes what devices in the field rely on.
+
+Two kinds of clients depend on it:
+
+- **Devices** such as the DasOrb watch, which pair with a setup code and use a device token.
+- **Apps** such as Memo, which sign in as the owner (with the Worker's Gemini key) or with a watch's
+  QR code, and use an app session.
+
+**Compatibility rule.** Adding a route, an optional parameter or a new response field is fine.
+Removing or renaming a route, field or error code, or changing a status code, is a breaking change.
+A breaking change needs a firmware or app release first, and a note in this file.
+
+## Basics
+
+- Base URL: the Worker's address, for example `https://pocket-ai-server.<subdomain>.workers.dev`.
+  Always HTTPS.
+- Request and response bodies are JSON unless noted. Responses are `Cache-Control: no-store`.
+- **Errors** are always `{"error": "<code>", "message": "<short sentence>"}`. The message is meant to
+  be shown to the user as is. Clients should branch on `error`, never on `message`.
+
+### Authentication
+
+| Credential | Looks like | Sent as | Who has it |
+| --- | --- | --- | --- |
+| Device token | `pai_dev_` + 43 characters | `Authorization: Bearer pai_dev_…` | A paired device (watch). Never expires; revoked by unpairing. |
+| App session | `pai_app_` + 43 characters | `Authorization: Bearer pai_app_…` | An app. Good for 30 days, extended each day it's used. |
+| Browser session | cookie `__Host-pocket_ai_session` | Cookie | The `/history` page. 30 days. |
+
+The Worker stores only SHA-256 hashes of all three. Treat them as opaque strings: clients should not
+parse them.
+
+An app session is either an **owner session** (`device: {"id": "*"}`, signed in with the Gemini key)
+or a **one-device session** (signed in with a watch's QR code, or owner sign-in with `device`).
+
+### Recognising a Pocket AI Server
+
+`GET /v1/status` with no token answers `401 {"error": "unpaired"}`. Devices use this to check that an
+address typed by the user really is one.
+
+## Error codes
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | Missing or malformed body or parameter. |
+| 400 | `bad_key` | That isn't a Gemini key, or Google rejected it. |
+| 400 | `too_short` | The recording is under ~1,000 bytes. |
+| 401 | `unpaired` | No device token, or it was revoked. Set the device up again. |
+| 401 | `signed_out` | The app or browser session is missing, expired or signed out. |
+| 401 | `bad_key` | Owner sign-in: the key doesn't match this Worker. |
+| 403 | `forbidden` | Signed in, but this session can't do that. |
+| 404 | `not_found` | No such route, item, watch or session. |
+| 409 | `key_mismatch` | This Worker already has a different key. |
+| 409 | `key_locked` | The key is a Cloudflare secret and can't be changed from a page. |
+| 409 | `settings_mode` | The code came from an already-paired watch, so there's nothing to approve. |
+| 410 | `expired` | The setup or sign-in code expired or was already used. |
+| 413 | `too_long` | The recording is over 8 MB (about 4 minutes). |
+| 415 | `bad_audio` | Audio must be `audio/wav`. |
+| 429 | `too_many` | Too many wrong tries. |
+| 500 | `server_error` | Unexpected error. |
+| 502 | `gemini_error`, `bad_model`, `backup_error` | Gemini or the backup returned an error. |
+| 503 | `limit` | Out of free requests today (Gemini, and the backup if on). |
+| 503 | `no_key` | No Gemini key saved yet and the backup is off. |
+| 503 | `no_backup` | The backup was needed but isn't bound. |
+| 503 | `no_history` | History needs the D1 binding, which isn't set up. |
+| 503 | `busy` | Try again in a moment. |
+
+## Pairing a device
+
+1. **`POST /v1/pair/start`** (no body) → `{code, secret, url, expires_in, settings}`.
+   `code` is 6 digits, valid for 10 minutes (`expires_in` = 600). The device shows `url`
+   (`<origin>/s/<code>`) as a QR code. Sent **with** a device token, it opens "settings mode" for an
+   already-paired device: the page can change the key and list or unpair devices, and no new token
+   is issued (`settings: true`).
+2. The user approves on a phone, in one of two ways:
+   - opens `url` and pastes the Gemini key (`POST /s/<code>` `{key}`), or
+   - approves it from an owner app session: `POST /history/api/watches/pair` `{code, label?}`.
+3. **`POST /v1/pair/claim`** `{code, secret}`, polled every 2 seconds:
+   - `202 {"status": "waiting"}`
+   - `200 {"status": "done", "token": "pai_dev_…"}`. The token is handed out once.
+   - `410 expired`
+
+The first key pasted on a fresh Worker is saved. After that, only the same key pairs a new device.
+Five wrong tries end a setup code (`429 too_many`).
+
+Setup page routes (used by the page itself): `GET /s/<code>`, `POST /s/<code>` `{key}`,
+`GET /s/<code>/devices` and `POST /s/<code>/unpair` `{id}` (settings mode only).
+
+## AI
+
+Auth: a device token, or an **owner** app session. Items an app makes are saved under
+`app:<session id>`.
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /v1/status` | | `{ok, key_saved, backup, day, models: {lite, flash, tts}, usage: {lite, flash, tts, backup}, limits: {lite, flash, tts}}`. `day` resets at midnight Pacific. |
+| `POST /v1/transcribe?model=lite\|flash&lang=en` | `audio/wav`, 16 kHz 16-bit mono | `{title, original, clean, provider, history_id}` |
+| `POST /v1/live?model=lite\|flash&lang=en&new=1` | `audio/wav` | `{heard, reply, provider, history_id}`. Remembers about 10 minutes of context; `new=1` starts over. |
+| `DELETE /v1/live` | | `{ok}`. Forgets the conversation. |
+| `POST /v1/speak` | `{text, voice?}` (text up to 1,500 characters) | `audio/wav` 24 kHz from Gemini. The backup may send `audio/mpeg`. Header `x-provider`. |
+
+- `model` defaults to `lite`. `lang` is an optional hint like `en` or `pt-BR`.
+- `provider` is `gemini` or `workers-ai`.
+- `history_id` is `null` when history is off or saving failed. The AI answer is still returned.
+- Live is two calls on purpose: text first, so captions appear, then `/v1/speak` for the audio.
+
+## Device only
+
+Auth: device token.
+
+| Call | Returns |
+| --- | --- |
+| `DELETE /v1/device` | `{ok}`. Unpairs this device, deletes its history and signs out its phones. |
+| `GET /v1/history?limit=20` | `{items, total, save, keep_days}`. Up to 50 items; snippets are short. |
+| `GET /v1/history/<id>` | The full item. |
+| `DELETE /v1/history/<id>` | `{ok}` |
+| `DELETE /v1/history` | `{deleted}`. Deletes all of this device's items. |
+| `POST /v1/history/link` `{item?}` | `{url, code, expires_in}`. A one-time, 5-minute browser sign-in link to show as a QR. |
+| `GET /v1/history/link/<code>` | `{status: "waiting" \| "done" \| "expired", phone?}` |
+| `GET /v1/history/settings` | `{save, keep_days, phones: [...]}` |
+| `POST /v1/history/settings` `{save?, keep_days?}` | The settings. `keep_days` is 0 (never), 7, 30 or 90. |
+| `DELETE /v1/history/phones/<id>` | `{ok}`. Signs out one phone. |
+
+## History for apps and the browser
+
+Auth: an app session (Bearer) or the browser cookie, unless noted.
+
+### Signing in
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `POST /history/api/signin` | `{code}` (from the watch's QR) | `{ok, item}` and sets the browser cookie |
+| `POST /history/api/signin` | `{code, app: true, label?}` | `{ok, item, token, expires, device: {id, label}}` |
+| `POST /history/api/owner` | `{key, label?, device?}` | `{token, expires, device: {id: "*"}, watches, set_up}`. On a fresh Worker the first key Google accepts is saved (`set_up: true`). With `device`: a session for that watch only. Wrong keys: 5 per address per 15 minutes, 30 per hour overall. |
+| `POST /history/api/clone` | `{label?}` (Bearer) | `{token, expires}`. A second session (for example, a Mac) from a signed-in app. |
+| `POST /history/api/signout` | | Signs out this session. |
+
+`expires` is a Unix time in milliseconds.
+
+### Items
+
+| Call | Returns |
+| --- | --- |
+| `GET /history/api/items?q=&kind=&before=` | `{items, counts, next, save, keep_days, device}`. `kind` is `live` or `transcribe`; `before` pages with `next`. Each item has `source`: the watch id, or `app:…`. |
+| `GET /history/api/items/<id>` | The full item. |
+| `POST /history/api/items/<id>/rename` `{title}` | The item. |
+| `POST /history/api/delete` `{ids}` | |
+| `POST /history/api/delete-all` | |
+| `POST /history/api/export` `{ids?}` | `{items}` in full. The client builds `.md`, `.txt` or `.json`. |
+| `GET /history/api/settings` | Settings and signed-in phones. |
+| `POST /history/api/settings` `{save?, keep_days?}` | The settings. For an owner session these apply to the app's own items. |
+| `POST /history/api/phones/<id>/signout` | Signs out another phone. |
+
+An owner session sees every device's items. A one-device session sees only that device's.
+
+### Watches (owner session only)
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /history/api/watches` | | `{watches: [{id, label, created, items, last}]}` |
+| `POST /history/api/watches/pair` | `{code, label?}` | `{ok, device: {id, label}}`. Approves a watch's setup code; the watch's `/v1/pair/claim` then gets its token. |
+| `POST /history/api/watches/<id>/rename` | `{label}` | `{ok, device}`. Labels are one line, up to 40 characters. |
+| `POST /history/api/watches/<id>/unpair` | | Revokes its token and signs out its phones. Its items stay. |
+
+## Pages
+
+| Route | What it is |
+| --- | --- |
+| `GET /` | "Your Worker is running" page. |
+| `GET /s/<code>` | Device setup page. |
+| `GET /history[?c=<code>]` | The history page, or its sign-in page. |
+
+## Changes
+
+- **1** (2026-12): first release as Pocket AI Server. Compared with the earlier DasOrb proxy, token
+  prefixes are now `pai_dev_` (was `dso_`) and `pai_app_` (was `dsm_`), the browser cookie is
+  `__Host-pocket_ai_session`, and the default device label is `Watch`. Routes, fields and error
+  codes are unchanged.
