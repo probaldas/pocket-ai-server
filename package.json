@@ -21,5 +21,8 @@
   },
   "version": "0.1.0",
   "description": "Your own free AI backend on Cloudflare Workers: Gemini transcribe, voice chat, speech and notes history.",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "uqr": "0.1.3"
+  }
 }

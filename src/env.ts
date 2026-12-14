@@ -13,6 +13,16 @@ export interface Env {
   /** Tests point this at a fake server. Defaults to Google's API. */
   GEMINI_BASE?: string;
 
+  /** Optional, for the dashboard's Cloudflare section (secrets): an API token with only
+   *  "Account Analytics: Read", and the account id it reads. */
+  CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  /** Optional, for the dashboard's Gemini section (secret): the JSON key of a Google
+   *  service account with only "Monitoring Viewer" in the Gemini key's project. */
+  GCP_SERVICE_ACCOUNT?: string;
+  /** Optional: read a different project than the service account's own. */
+  GCP_PROJECT_ID?: string;
+
   /** Optional: the name the Live assistant answers to. Defaults to "Pocket AI". */
   ASSISTANT_NAME?: string;
 

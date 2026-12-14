@@ -15,6 +15,8 @@
 // AI history (needs the DB binding; see history-api.ts for the full list):
 //   GET /v1/history, GET|DELETE /v1/history/<id>, POST /v1/history/link, GET /v1/history/link/<code>,
 //   GET|POST /v1/history/settings, DELETE /v1/history/phones/<id>, DELETE /v1/history   (auth)
+// Dashboard sign-in from the watch: POST /v1/web/link -> { code, url, expires_in }, GET /v1/web/link/<code> -> { status }
+// Dashboard: GET / (owner only) + /dashboard/api/* (see dashboard-api.ts)
 // Phone pages: GET /s/<code>, POST /s/<code> {key}, GET /s/<code>/devices, POST /s/<code>/unpair {id}
 //              GET /history (sign in with ?c=<code> from the watch QR) + /history/api/*
 
@@ -28,7 +30,9 @@ import {
   MAX_ATTEMPTS, PAIR_TTL_SECONDS, authDevice, base64url, getPairing, listDevices, mintToken, newPairCode,
   randomBytes, revokeDeviceById, revokeToken, sameString, savePairing, sha256hex, type Pairing,
 } from "./tokens.ts";
-import { expiredPage, homePage, setupPage } from "./setup-page.ts";
+import { expiredPage, setupPage } from "./setup-page.ts";
+import { dashboard } from "./dashboard-api.ts";
+import * as web from "./web-auth.ts";
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // ~4 minutes of 16 kHz 16-bit mono
 const MAX_SPEAK_CHARS = 1500;
@@ -56,7 +60,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   const p = url.pathname;
   const m = req.method;
 
-  if (p === "/" && m === "GET") return html(homePage());
+  // ---- the dashboard (owner only; sign in with Memo, a watch or the Gemini key) ----
+  if ((p === "/" && m === "GET") || p.startsWith("/dashboard/api/")) return dashboard(req, env, url);
 
   // ---- pairing (watch side) ----
   if (p === "/v1/pair/start" && m === "POST") return pairStart(req, env, url);
@@ -73,6 +78,16 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (history.readAppToken(req)) return appAi(req, env, url);
     const device = await authDevice(env, req);
     if (p === "/v1/history" || p.startsWith("/v1/history/")) return historyWatch(req, env, url, device.id);
+    if (p === "/v1/web/link" && m === "POST") {
+      if (!history.historyEnabled(env)) throw new HttpError(503, "no_history", "The dashboard needs the history database. See the README.");
+      const { code, expires_in } = await web.newWatchCode(env, device.id);
+      return json({ code: web.showCode(code), url: `${url.origin}/?c=${code}`, expires_in });
+    }
+    const wl = /^\/v1\/web\/link\/([A-Za-z0-9-]{1,12})$/.exec(p);
+    if (wl && m === "GET") {
+      if (!history.historyEnabled(env)) throw new HttpError(503, "no_history", "The dashboard needs the history database. See the README.");
+      return json(await web.watchCodeStatus(env, device.id, wl[1]));
+    }
     if (p === "/v1/status" && m === "GET") return status(env);
     if (p === "/v1/transcribe" && m === "POST") return transcribe(req, env, url, device.id);
     if (p === "/v1/live" && m === "POST") return live(req, env, url, device.id);

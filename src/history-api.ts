@@ -49,6 +49,7 @@ import {
 import { getGeminiKey, setGeminiKey } from "./store.ts";
 import * as gemini from "./gemini.ts";
 import { expiredPage, historyPage, signInPage, signedOutPage } from "./history-page.ts";
+import * as web from "./web-auth.ts";
 
 const ID = "([A-Za-z0-9_-]{6,20})";
 
@@ -112,7 +113,7 @@ export async function historyWatch(req: Request, env: Env, url: URL, device: str
 
 // ---------------- phone ----------------
 
-const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
+export const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
   new Response(body, {
     status,
     headers: {
@@ -126,7 +127,7 @@ const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
   });
 
 /** Changing requests must come from our own page: same-origin JSON. With SameSite=Strict this blocks CSRF. */
-function checkOrigin(req: Request, url: URL) {
+export function checkOrigin(req: Request, url: URL) {
   const origin = req.headers.get("origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "forbidden", "Wrong origin.");
   if (!(req.headers.get("content-type") ?? "").includes("application/json")) throw new HttpError(415, "bad_request", "Expected JSON.");
@@ -234,6 +235,7 @@ export async function historyPhone(req: Request, env: Env, url: URL): Promise<Re
     return json(await h.newAppSession(env, device, h.appLabel(raw), label));
   }
   if (api.startsWith("/watches")) return watchesApi(req, env, api, m, device);
+  if (api.startsWith("/web/")) return memoApprove(req, env, api, m, phone);
   if (api === "/signout" && m === "POST") {
     await h.signOutPhone(env, device, phone.id);
     return json({ ok: true }, 200, { "set-cookie": h.clearCookie() });
@@ -250,6 +252,12 @@ export async function historyPhone(req: Request, env: Env, url: URL): Promise<Re
 // Passing `device` still gives a session for one watch only.
 
 interface Watch { id: string; label: string; created: string; items: number; last: number }
+
+/** Does this match the Worker's Gemini key? Compares hashes in constant time. */
+export async function keyMatches(env: Env, key: string): Promise<boolean> {
+  const saved = await getGeminiKey(env);
+  return !!saved && !!key && sameString(await sha256hex(key), await sha256hex(saved));
+}
 
 async function ownerSignIn(req: Request, env: Env, url: URL): Promise<Response> {
   checkOrigin(req, url);
@@ -297,6 +305,30 @@ async function watchList(env: Env): Promise<Watch[]> {
     id: d.id, label: d.label, created: d.created, items: stats.get(d.id)?.items ?? 0, last: stats.get(d.id)?.last ?? 0,
   }));
   return watches.sort((a, b) => b.last - a.last || a.created.localeCompare(b.created));
+}
+
+// ---------------- approving a browser for the dashboard (Memo app, owner session) ----------------
+//   GET  /history/api/web/<id>               -> { browser, created, choices: [n, n, n] }
+//   POST /history/api/web/<id>/approve { match }   -> { ok }   (a wrong number declines it)
+//   POST /history/api/web/<id>/decline       -> { ok }
+
+async function memoApprove(req: Request, env: Env, api: string, m: string, phone: h.Phone): Promise<Response> {
+  if (!phone.app || phone.device !== h.ALL) return json({ error: "forbidden", message: "Sign in to Memo with your Worker's key to approve browsers." }, 403);
+  const r = /^\/web\/([A-Z0-9]{16})(\/approve|\/decline)?$/.exec(api);
+  if (!r) return json({ error: "not_found", message: "Not found." }, 404);
+  const gone = () => json({ error: "expired", message: "This sign-in request expired. Show a new QR in the browser." }, 410);
+  if (!r[2] && m === "GET") {
+    const d = await web.describeMemoRequest(env, r[1]);
+    return d ? json(d) : gone();
+  }
+  if (r[2] && m === "POST") {
+    const { match } = r[2] === "/approve" ? await body<{ match?: number }>(req) : { match: undefined };
+    const out = await web.answerMemoRequest(env, r[1], r[2] === "/approve", match);
+    if (!out) return gone();
+    if (out === "wrong_number") return json({ error: "wrong_number", message: "That wasn't the number in the browser, so the sign-in was declined. Start again in the browser." }, 409);
+    return json({ ok: true, status: out });
+  }
+  return json({ error: "not_found", message: "Not found." }, 404);
 }
 
 // ---------------- watches (Memo app, owner session) ----------------

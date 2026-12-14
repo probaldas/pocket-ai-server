@@ -129,7 +129,17 @@ again.
 
 ### A browser
 
-On the watch, open **AI › Recent** and choose **All on phone**. Scan the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
+**Your notes** (`/history`): on the watch, open **AI › Recent** and choose **All on phone**. Scan
+the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
+
+**The dashboard** (your Worker's address, `/`): only you can open it. Sign the browser in with one of:
+
+- **Memo**: the page shows a QR code and a two-digit number. In Memo, open **Settings › Sign in a
+  browser**, scan the code, and tap the same number. The number check means a QR someone else made
+  can't be approved by mistake.
+- **The watch**: open **AI › Web sign-in**. Scan its QR code with a phone, or type the code under it
+  (like `K7QM-4TZP`) on a computer. It works once, for 5 minutes.
+- **Your Gemini key**: the way back in if no watch or Memo is signed in any more.
 
 ## Features
 
@@ -171,6 +181,49 @@ Every Transcribe result and Live chat is saved as **text**, never audio, in your
 - History is optional. Remove the `[[d1_databases]]` block from `wrangler.toml` and the AI still
   works without it.
 
+### Dashboard
+
+Your Worker's home page, for you only (see [A browser](#a-browser) to sign in):
+
+- **Health**: whether the Gemini key is saved, the backup is on and the history database is connected.
+- **Cloudflare free plan**: today's Worker requests, KV reads and writes and D1 rows against the free
+  limits, daily charts for the last 7 or 30 days, KV and D1 storage, CPU time, and requests per Worker.
+- **Gemini free tier**: requests per day (succeeded or failed) and Google's own daily quota per model,
+  with what's used since midnight Pacific.
+- **Devices**: every paired watch and every signed-in app and browser. Rename, unpair or revoke them.
+  It warns you before you remove the last watch or Memo that could sign you back in.
+
+The numbers are **fetched from Cloudflare and Google**, not counted by the Worker. Each source needs
+one read-only credential, saved as a Worker secret. Until you add it, its section shows these steps.
+Both are free.
+
+**Cloudflare** (like a read-only App Store Connect key for your account's analytics):
+
+1. In the Cloudflare dashboard, open **My Profile › API Tokens › Create Token**. Use the **Read
+   analytics** template, or a custom token with only **Account › Account Analytics › Read**.
+2. `npx wrangler secret put CF_API_TOKEN` and paste the token.
+3. `npx wrangler secret put CF_ACCOUNT_ID` and paste your account ID (**Workers & Pages ›
+   Overview**, on the right).
+
+**Gemini** (Google Cloud Monitoring, for the Google Cloud project your Gemini key belongs to):
+
+1. In **aistudio.google.com › API keys**, note the project your key is in.
+2. In **console.cloud.google.com**, in that project, open **IAM & Admin › Service accounts ›
+   Create service account**. Give it only the **Monitoring Viewer** role. Then **Keys › Add key ›
+   Create new key › JSON**.
+3. If asked, enable the **Cloud Monitoring API** for the project.
+4. `npx wrangler secret put GCP_SERVICE_ACCOUNT < key.json`, then delete `key.json`.
+
+**Costs.** None. The Cloudflare free plan never bills: at a limit, requests fail until the next day.
+Cloudflare's analytics API is free (300 queries per 5 minutes; a dashboard load uses about 7, cached
+for 5 minutes). Google's monitoring API is free for the first million data points a month; a
+dashboard load reads a few dozen, and the Worker stops at 200 fresh reads a day, so it stays far
+below that. Opening the dashboard writes nothing to KV.
+
+Analytics keep about 31 days (Cloudflare free plan) and 6 weeks (Google), so the charts go back 30
+days at most. Free-plan accounts don't get every Cloudflare dataset; a section the plan doesn't
+include says so.
+
 ## Configuration
 
 Everything lives in `wrangler.toml`. Change a value, then run `npx wrangler deploy`. Devices never
@@ -195,6 +248,9 @@ Secrets (set with `npx wrangler secret put <NAME>`, never in a file):
 | Secret | What it does |
 | --- | --- |
 | `GEMINI_API_KEY` | Optional. Sets the key here instead of on a setup page. |
+| `CF_API_TOKEN`, `CF_ACCOUNT_ID` | Optional. The dashboard's Cloudflare numbers (read-only "Account Analytics: Read" token). |
+| `GCP_SERVICE_ACCOUNT` | Optional. The dashboard's Gemini numbers: a service account JSON key with only "Monitoring Viewer". |
+| `GCP_PROJECT_ID` | Optional. Read this Google Cloud project instead of the service account's own. |
 
 ### Your own settings without touching `wrangler.toml`
 
@@ -220,6 +276,10 @@ npm run dev:local
   setup code, and setup codes last 10 minutes.
 - **Owner sign-in** compares key hashes in constant time and allows 5 wrong tries per address per
   15 minutes, and 30 an hour overall. Addresses are stored hashed.
+- **The dashboard** opens only for a browser approved by a watch, by Memo (with a number check), or
+  with the Gemini key. Watch codes and Memo requests are stored as hashes, work once and last 5
+  minutes. Wrong codes count toward the same limit as wrong keys. The analytics credentials are
+  read-only, stay on the Worker and are never sent to the browser.
 - **Browser sessions** use a `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`.
   The one-time sign-in code is used up by the page's own POST, not by opening the link, so link
   previews can't burn it.
@@ -253,7 +313,7 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
 - **One watch**: from the watch, **AI › Configure** opens a page that lists paired watches, with an
   Unpair button. Memo's Watch tab can unpair too. Unpairing from the watch itself also deletes its
   history; unpairing from Memo keeps it.
-- **A signed-in phone or browser**: in the history settings, sign it out.
+- **A signed-in phone or browser**: in the history settings or the dashboard's Devices list, sign it out.
 - **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV:
   ```sh
   npx wrangler kv key list --binding KV --remote
@@ -317,11 +377,18 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/history.ts` | D1: tables, saving, search, sign-in codes, sessions, rate limits, clean-up. |
 | `src/history-api.ts` | History endpoints for watches, the page and apps. |
 | `src/setup-page.ts`, `src/history-page.ts` | HTML for the setup and history pages. |
-| `public/` | Styles, the history page script and the font. |
+| `src/dashboard-api.ts`, `src/dashboard-page.ts` | The dashboard at `/` and its API. |
+| `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
+| `src/analytics.ts` | Fetches the dashboard's numbers from Cloudflare and Google. |
+| `src/qr.ts` | QR codes as SVG (uqr). |
+| `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
 
 ## License
 
-[MIT](LICENSE). The Urbanist font in `public/` is by the Urbanist Project Authors, under the
-[SIL Open Font License 1.1](https://openfontlicense.org).
+[MIT](LICENSE). The fonts in `public/` are under the
+[SIL Open Font License 1.1](https://openfontlicense.org): Urbanist by the Urbanist Project Authors,
+Inter by the Inter Project Authors, and Instrument Serif by the Instrument Serif Project Authors.
+The dashboard's look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
+QR codes are drawn with [uqr](https://github.com/unjs/uqr) (MIT).

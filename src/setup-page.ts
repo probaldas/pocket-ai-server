@@ -91,13 +91,3 @@ async function loadDevs(){
 loadDevs();`;
   return shell(trusted ? "Pocket AI settings" : "Pocket AI setup", pillFor(code), head + form + devices, script);
 }
-
-export function homePage(): string {
-  return shell(
-    "Pocket AI Server",
-    `<div class="pill"><b></b>Running</div>`,
-    `<div class="eyebrow">Pocket AI Server</div>
-<h1>Your Worker is <em>running.</em></h1>
-<p class="lede">To connect a watch, open AI › Set up on the watch and scan its QR code.</p>`,
-  );
-}
