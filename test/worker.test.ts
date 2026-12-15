@@ -7,6 +7,7 @@ import worker from "../src/index.ts";
 import { pcmToWav } from "../src/audio.ts";
 import { DatabaseSync } from "node:sqlite";
 import { _resetSchemaCache } from "../src/history.ts";
+import { workerName } from "../src/dashboard-api.ts";
 
 // ---------- fakes ----------
 
@@ -1010,6 +1011,8 @@ test("dashboard: signed out, / is the sign-in page and the API refuses", async (
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /data-page="signin"/);
+  assert.match(html, /data-worker="pocket-ai-server"/);
+  assert.match(html, /<title>Sign in · pocket-ai-server<\/title>/);
   assert.match(page.headers.get("content-security-policy")!, /script-src 'self'/);
   assert.equal((await call("GET", "/dashboard/api/overview")).status, 401);
   assert.equal((await call("GET", "/dashboard/api/devices")).status, 401);
@@ -1216,4 +1219,12 @@ test("dashboard: Gemini estimates come from the Worker's own counters, kept for 
   await env.KV.put("state", JSON.stringify(after));
   await transcribeOnce(token);
   assert.equal(JSON.parse(await env.KV.get("state")).past.length, 30);
+});
+
+test("dashboard: the Worker's name comes from its address", () => {
+  const env = { ASSISTANT_NAME: "DasOrb" } as any;
+  assert.equal(workerName(new URL("https://dasorb.someone.workers.dev/"), env), "dasorb");
+  assert.equal(workerName(new URL("https://ai.example.com/"), env), "ai.example.com");
+  assert.equal(workerName(new URL("http://localhost:8787/"), env), "DasOrb (local)");
+  assert.equal(workerName(new URL("http://127.0.0.1:8787/"), {} as any), "Pocket AI (local)");
 });

@@ -40,8 +40,16 @@ async function body<T>(req: Request): Promise<T> {
 
 const browserName = (req: Request) => h.phoneLabel(req.headers.get("user-agent") ?? "");
 const signedIn = (cookie: string) => ({ "set-cookie": h.sessionCookie(cookie) });
-/** "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. */
-const workerName = (url: URL) => (url.hostname.endsWith(".workers.dev") ? url.hostname.split(".")[0] : url.hostname);
+/**
+ * "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. `wrangler dev` (localhost) can't
+ * know the deployed name, so it shows the assistant's name marked as local.
+ */
+export const workerName = (url: URL, env: Env) => {
+  const host = url.hostname;
+  if (host.endsWith(".workers.dev")) return host.split(".")[0];
+  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return `${env.ASSISTANT_NAME || "Pocket AI"} (local)`;
+  return host;
+};
 
 /** A session made by the browser sign-in has a label like "Mac · Chrome"; the app names its own ("iPhone · Memo"). */
 const BROWSER_LABEL = /^(iPhone|iPad|Android|Mac|Windows|Linux|Browser)( · (Edge|Firefox|Chrome|Safari))?$/;
@@ -51,9 +59,10 @@ export async function dashboard(req: Request, env: Env, url: URL): Promise<Respo
   const m = req.method;
 
   if (p === "/" && m === "GET") {
-    if (!h.historyEnabled(env)) return page(noDatabasePage());
+    const name = workerName(url, env);
+    if (!h.historyEnabled(env)) return page(noDatabasePage(name));
     const phone = await h.phoneFor(env, req);
-    return page(phone && !phone.app && phone.device === h.ALL ? dashboardShell() : signInShell());
+    return page(phone && !phone.app && phone.device === h.ALL ? dashboardShell(name) : signInShell(name));
   }
   if (!h.historyEnabled(env)) throw new HttpError(503, "no_history", "The dashboard needs the history database. See the README.");
   if (m !== "GET") checkOrigin(req, url);
@@ -108,7 +117,7 @@ export async function dashboard(req: Request, env: Env, url: URL): Promise<Respo
 
   if (api === "/overview" && m === "GET") {
     return json({
-      worker: workerName(url),
+      worker: workerName(url, env),
       me: { id: phone.id, label: phone.label },
       key: { saved: !!(await getGeminiKey(env)), source: env.GEMINI_API_KEY ? "secret" : "setup" },
       backup: { on: env.FALLBACK !== "off" && !!env.AI },

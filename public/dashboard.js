@@ -5,6 +5,8 @@
 "use strict";
 {
 const app = document.getElementById("app");
+/** The Worker's name, from the page shell ("dasorb"); the mock page has none. */
+const WORKER = document.body.dataset.worker || "Your Worker";
 const MOCK = window.POCKET_MOCK || null; // the design mockup feeds sample data here
 
 // ---------------- helpers ----------------
@@ -169,8 +171,8 @@ function signInPage() {
   let poll = null;
   const stopPoll = () => { clearTimeout(poll); poll = null; };
 
-  const shell = (inner) => `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="pill"><span class="dot"></span>Worker online</span></nav>
-<div class="signin"><h1>Sign in to <span class="grad">your</span> <span class="serif">Worker</span></h1>
+  const shell = (inner) => `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="pill"><span class="dot"></span>${esc(WORKER)} · online</span></nav>
+<div class="signin"><h1>Sign in to <span class="serif grad">${esc(WORKER)}</span></h1>
 <p class="lede" style="margin-inline:auto">Approve this browser from a device that's already yours. Nothing on this page works without it.</p>
 <div class="card beam">${inner}</div></div><p class="foot">Pocket AI Server · open source, running in your own Cloudflare account</p></div>`;
 
@@ -252,7 +254,7 @@ function signInPage() {
 const state = { days: 7, overview: null, devices: null };
 
 async function dashboard() {
-  app.innerHTML = `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="who" id="who"></span><button class="btn sm" id="signout">Sign out</button></nav>
+  app.innerHTML = `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI <span class="muted">/ ${esc(WORKER)}</span></div><span class="who" id="who"></span><button class="btn sm" id="signout">Sign out</button></nav>
 <div id="hero"><p class="muted">Loading…</p></div>
 <section id="cf"></section><section id="gm"></section><section id="devs"></section>
 <p class="foot">Cloudflare numbers come from Cloudflare. Gemini numbers are your Worker's own estimates.</p></div>`;
@@ -267,8 +269,8 @@ function hero() {
   const o = state.overview;
   $("#who").textContent = "Signed in on " + o.me.label;
   const tile = (dot, k, v, sub) => `<div class="card tile"><div class="k"><span class="dot ${dot}"></span>${esc(k)}</div><div class="v">${esc(v)}</div><small>${sub}</small></div>`;
-  $("#hero").innerHTML = `<span class="pill"><span class="dot"></span>${esc(o.worker)} · online</span>
-<h1>Your Worker, <span class="serif grad">at a glance</span></h1>
+  $("#hero").innerHTML = `<span class="pill"><span class="dot"></span>Online</span>
+<h1>${esc(o.worker)}, <span class="serif grad">at a glance</span></h1>
 <p class="lede">Free-plan usage from Cloudflare and Gemini, and every device that can reach your Worker.</p>
 <div class="grid g4">
 ${tile(o.key.saved ? "" : "red", "Gemini key", o.key.saved ? "Saved" : "Missing", o.key.saved ? (o.key.source === "secret" ? "Set as a Cloudflare secret" : "Saved from the setup page") : "Open AI › Set up on a watch")}
