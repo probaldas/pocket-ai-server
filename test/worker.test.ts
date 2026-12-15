@@ -792,6 +792,163 @@ test("watches: rename, and unpair keeps the watch's items", async () => {
   assert.equal((await call("POST", `/history/api/watches/${id}/rename`, { token: s, json: { label: "x" }, headers: APP })).status, 404);
 });
 
+// ---------- re-pairing the same watch (hardware id) ----------
+
+const HW = "0123456789abcdef0123456789abcdef";
+const HW2 = "fedcba9876543210fedcba9876543210";
+const tokKeys = () => [...env.KV.m.keys()].filter((k: string) => k.startsWith("tok:"));
+const metaOf = (id: string) => [...env.KV.m.values()].map((e: any) => e.meta).find((m: any) => m?.id === id);
+
+/** Pairs through the setup page (pasting the key), with `body` sent to /v1/pair/start. */
+async function pairOnPage(body?: unknown): Promise<string> {
+  const start = await j(await call("POST", "/v1/pair/start", body === undefined ? {} : { json: body }));
+  assert.equal((await call("POST", `/s/${start.code}`, { json: { key: GOOD_KEY } })).status, 200);
+  return (await j(await call("POST", "/v1/pair/claim", { json: { code: start.code, secret: start.secret } }))).token;
+}
+
+/** Pairs through Memo's owner session, with `body` sent to /v1/pair/start. */
+async function pairInMemo(s: string, body: unknown, label = "My watch"): Promise<{ token: string; reply: any }> {
+  const start = await j(await call("POST", "/v1/pair/start", { json: body }));
+  const r = await call("POST", "/history/api/watches/pair", { token: s, json: { code: start.code, label }, headers: APP });
+  assert.equal(r.status, 200);
+  const reply = await j(r);
+  const token = (await j(await call("POST", "/v1/pair/claim", { json: { code: start.code, secret: start.secret } }))).token;
+  return { token, reply };
+}
+
+test("re-pair: the same hw keeps the watch's id, name and items; the old token stops working", async () => {
+  await pairNewWatch(); // the Worker has its key (a watch with no hw)
+  const s = await owner();
+  const first = await pairInMemo(s, { hw: HW }, "Probal's DasOrb");
+  assert.equal(first.reply.replaced, false);
+  const id = first.reply.device.id;
+  await transcribeOnce(first.token);
+  // renamed in Memo before the re-pair
+  await call("POST", `/history/api/watches/${id}/rename`, { token: s, json: { label: "Desk" }, headers: APP });
+
+  const second = await pairInMemo(s, { hw: HW }, "Something else");
+  assert.equal(second.reply.replaced, true);
+  assert.deepEqual(second.reply.device, { id, label: "Desk" }, "same id, and the rename survives");
+  assert.equal(tokKeys().length, 2, "one entry for this watch, one for the first watch");
+  assert.equal(metaOf(id).hw, HW);
+  assert.equal((await call("GET", "/v1/status", { token: first.token })).status, 401);
+  assert.equal((await call("GET", "/v1/status", { token: second.token })).status, 200);
+  // its items in D1 are still its own
+  assert.equal((await j(await call("GET", "/v1/history", { token: second.token }))).total, 1);
+  const w = (await j(await call("GET", "/history/api/watches", { token: s }))).watches.find((x: any) => x.id === id);
+  assert.equal(w.items, 1);
+  assert.equal(w.label, "Desk");
+});
+
+test("re-pair: the setup page (pasting the key) also keeps the id", async () => {
+  const a = await pairOnPage({ hw: HW });
+  const s = await owner();
+  const id = (await j(await call("GET", "/history/api/watches", { token: s }))).watches[0].id;
+  await transcribeOnce(a);
+  const b = await pairOnPage({ hw: HW });
+  const list = (await j(await call("GET", "/history/api/watches", { token: s }))).watches;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, id);
+  assert.equal(list[0].items, 1);
+  assert.equal((await call("GET", "/v1/status", { token: a })).status, 401);
+  assert.equal((await j(await call("GET", "/v1/history", { token: b }))).total, 1);
+});
+
+test("re-pair: with several matches the newest wins", async () => {
+  await pairNewWatch();
+  // two old entries with the same hw (made before this fix could merge them)
+  env.KV.m.set("tok:old1", { v: "1", meta: { id: "oldOne", label: "Old", created: "2026-12-13T20:25:00.000Z", hw: HW } });
+  env.KV.m.set("tok:old2", { v: "1", meta: { id: "newOne", label: "New", created: "2026-12-14T04:19:00.000Z", hw: HW } });
+  const s = await owner();
+  const { reply } = await pairInMemo(s, { hw: HW });
+  assert.deepEqual(reply.device, { id: "newOne", label: "New" });
+  assert.ok(env.KV.m.has("tok:old1"));
+  assert.ok(!env.KV.m.has("tok:old2"));
+  assert.equal(metaOf("newOne").created, "2026-12-14T04:19:00.000Z", "the pairing date stays");
+});
+
+test("re-pair: a different hw, or none, is a new watch", async () => {
+  await pairNewWatch();
+  const s = await owner();
+  const a = await pairInMemo(s, { hw: HW });
+  const b = await pairInMemo(s, { hw: HW2 });
+  const c = await pairInMemo(s, {});
+  assert.equal(b.reply.replaced, false);
+  assert.equal(c.reply.replaced, false);
+  assert.equal(new Set([a.reply.device.id, b.reply.device.id, c.reply.device.id]).size, 3);
+  assert.equal(metaOf(c.reply.device.id).hw, undefined);
+  for (const t of [a, b, c]) assert.equal((await call("GET", "/v1/status", { token: t.token })).status, 200);
+  // a pair/start with no body, or bad JSON, still works
+  const none = await pairOnPage();
+  assert.match(none, /^pai_dev_/);
+  const bad = await call("POST", "/v1/pair/start", { body: "{not json", type: "application/json" });
+  assert.equal(bad.status, 200);
+  assert.equal(tokKeys().length, 5);
+});
+
+test("re-pair: an invalid hw is ignored", async () => {
+  await pairNewWatch();
+  const s = await owner();
+  for (const hw of [HW.slice(1), HW + "0", HW.toUpperCase(), "g".repeat(32), 12345, null]) {
+    const first = await pairInMemo(s, { hw });
+    const again = await pairInMemo(s, { hw });
+    assert.equal(again.reply.replaced, false, String(hw));
+    assert.notEqual(again.reply.device.id, first.reply.device.id);
+    assert.equal(metaOf(first.reply.device.id).hw, undefined);
+  }
+});
+
+test("re-pair: X-Watch-HW on /v1/status saves hw once, then costs no KV write", async () => {
+  const token = await pairNewWatch(); // old firmware: no hw
+  let writes = 0;
+  const put = env.KV.put.bind(env.KV);
+  env.KV.put = async (...a: any[]) => { writes++; return put(...a); };
+  const id = [...env.KV.m.values()].find((e: any) => e.meta)!.meta.id;
+  assert.equal((await call("GET", "/v1/status", { token, headers: { "x-watch-hw": "NOT-VALID" } })).status, 200);
+  assert.equal(writes, 0);
+  assert.equal((await call("GET", "/v1/status", { token, headers: { "x-watch-hw": HW } })).status, 200);
+  assert.equal(writes, 1);
+  assert.equal(metaOf(id).hw, HW);
+  assert.equal((await call("GET", "/v1/status", { token, headers: { "x-watch-hw": HW } })).status, 200);
+  assert.equal((await call("GET", "/v1/status", { token, headers: { "x-watch-hw": HW2 } })).status, 200);
+  assert.equal(writes, 1, "a watch that has hw is never written again");
+  assert.equal(metaOf(id).hw, HW);
+  // and now a re-pair finds it
+  const s = await owner();
+  const { reply } = await pairInMemo(s, { hw: HW });
+  assert.equal(reply.device.id, id);
+});
+
+test("re-pair: settings mode saves hw on a paired watch that has none", async () => {
+  const token = await pairNewWatch();
+  const id = [...env.KV.m.values()].find((e: any) => e.meta)!.meta.id;
+  const r = await j(await call("POST", "/v1/pair/start", { token, json: { hw: HW } }));
+  assert.equal(r.settings, true);
+  assert.equal(metaOf(id).hw, HW);
+  // the settings page's device list doesn't show it
+  const devices = (await j(await call("GET", `/s/${r.code}/devices`))).devices;
+  assert.deepEqual(Object.keys(devices[0]).sort(), ["created", "id", "label", "self"]);
+});
+
+test("re-pair: DELETE /v1/device?keep=1 keeps the history; without keep it goes", async () => {
+  const a = await pairOnPage({ hw: HW });
+  await transcribeOnce(a);
+  const { cookie } = await signInPhone(a);
+  assert.equal((await call("DELETE", "/v1/device?keep=1", { token: a })).status, 200);
+  assert.equal((await call("GET", "/v1/status", { token: a })).status, 401);
+  assert.equal((await call("GET", "/history/api/items", { cookie })).status, 401, "its phones are signed out");
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM items").get().n, 1);
+  // the owner still sees it, and the watch is no longer listed (no duplicate when it pairs again)
+  const s = await owner();
+  assert.equal((await j(await call("GET", "/history/api/items", { token: s }))).items.length, 1);
+  assert.equal((await j(await call("GET", "/history/api/watches", { token: s }))).watches.length, 0);
+  // a plain unpair deletes the history as before
+  const b = await pairOnPage({ hw: HW });
+  await transcribeOnce(b);
+  assert.equal((await call("DELETE", "/v1/device", { token: b })).status, 200);
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM items").get().n, 1, "only the kept item is left");
+});
+
 test("live prompt uses ASSISTANT_NAME, with a default", async () => {
   const { livePrompt } = await import("../src/gemini.ts");
   assert.match(livePrompt({}), /^You are Pocket AI, /);

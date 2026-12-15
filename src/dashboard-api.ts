@@ -123,7 +123,7 @@ export async function dashboard(req: Request, env: Env, url: URL): Promise<Respo
   if (api === "/devices" && m === "GET") {
     const [devices, sessions] = await Promise.all([listDevices(env), h.listSessions(env)]);
     return json({
-      watches: devices.map(({ device: d }) => d).sort((a, b) => a.created.localeCompare(b.created)),
+      watches: devices.map(({ device: d }) => ({ id: d.id, label: d.label, created: d.created })).sort((a, b) => a.created.localeCompare(b.created)),
       sessions: sessions.map((s) => ({
         id: s.id, label: s.label, scope_label: s.device_label, owner: s.device === h.ALL, app: !BROWSER_LABEL.test(s.label),
         created: s.created, seen: s.seen, expires: s.expires, self: s.id === phone.id,

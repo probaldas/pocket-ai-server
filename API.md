@@ -71,7 +71,7 @@ address typed by the user really is one.
 
 ## Pairing a device
 
-1. **`POST /v1/pair/start`** (no body) → `{code, secret, url, expires_in, settings}`.
+1. **`POST /v1/pair/start`** `{hw?}` (the body is optional) → `{code, secret, url, expires_in, settings}`.
    `code` is 6 digits, valid for 10 minutes (`expires_in` = 600). The device shows `url`
    (`<origin>/s/<code>`) as a QR code. Sent **with** a device token, it opens "settings mode" for an
    already-paired device: the page can change the key and list or unpair devices, and no new token
@@ -83,6 +83,16 @@ address typed by the user really is one.
    - `202 {"status": "waiting"}`
    - `200 {"status": "done", "token": "pai_dev_…"}`. The token is handed out once.
    - `410 expired`
+
+**Re-pairing keeps the device's id.** `hw` is the device's hardware id: exactly 32 lowercase hex
+characters (the DasOrb firmware sends SHA-256(`"dasorb-hw:"` + eFuse MAC), first 16 bytes). It is an
+identifier, not a secret; anything else, no body, `{}` or invalid JSON all mean "no `hw`". When a
+setup code that carried `hw` is approved (either way) and a paired device already has that `hw`,
+the new token takes over that device's id, name and pairing date, and its old token stops working
+at once. Its history, settings and phones stay, since they are keyed by the id. Without a match, or
+without `hw`, a new device id is made as before. Approval still needs the owner (the Gemini key or
+an owner session), so knowing a device's `hw` is not enough to take it over. In settings mode, `hw`
+is saved on the paired device if it has none yet.
 
 The first key pasted on a fresh Worker is saved. After that, only the same key pairs a new device.
 Five wrong tries end a setup code (`429 too_many`).
@@ -97,7 +107,7 @@ Auth: a device token, or an **owner** app session. Items an app makes are saved 
 
 | Call | Body | Returns |
 | --- | --- | --- |
-| `GET /v1/status` | | `{ok, key_saved, backup, day, models: {lite, flash, tts}, usage: {lite, flash, tts, backup}, limits: {lite, flash, tts}}`. `day` resets at midnight Pacific. |
+| `GET /v1/status` | | `{ok, key_saved, backup, day, models: {lite, flash, tts}, usage: {lite, flash, tts, backup}, limits: {lite, flash, tts}}`. `day` resets at midnight Pacific. A device may send its `hw` as header `X-Watch-HW`; the Worker saves it once if the device has none yet (for devices paired before `hw` existed). |
 | `POST /v1/transcribe?model=lite\|flash&lang=en` | `audio/wav`, 16 kHz 16-bit mono | `{title, original, clean, provider, history_id}` |
 | `POST /v1/live?model=lite\|flash&lang=en&new=1` | `audio/wav` | `{heard, reply, provider, history_id}`. Remembers about 10 minutes of context; `new=1` starts over. |
 | `DELETE /v1/live` | | `{ok}`. Forgets the conversation. |
@@ -115,6 +125,7 @@ Auth: device token.
 | Call | Returns |
 | --- | --- |
 | `DELETE /v1/device` | `{ok}`. Unpairs this device, deletes its history and signs out its phones. |
+| `DELETE /v1/device?keep=1` | `{ok}`. Unpairs this device and signs out its phones, but keeps its history and settings (for a device about to forget its address and pair again). |
 | `GET /v1/history?limit=20` | `{items, total, save, keep_days}`. Up to 50 items; snippets are short. |
 | `GET /v1/history/<id>` | The full item. |
 | `DELETE /v1/history/<id>` | `{ok}` |
@@ -164,7 +175,7 @@ An owner session sees every device's items. A one-device session sees only that 
 | Call | Body | Returns |
 | --- | --- | --- |
 | `GET /history/api/watches` | | `{watches: [{id, label, created, items, last}]}` |
-| `POST /history/api/watches/pair` | `{code, label?}` | `{ok, device: {id, label}}`. Approves a watch's setup code; the watch's `/v1/pair/claim` then gets its token. |
+| `POST /history/api/watches/pair` | `{code, label?}` | `{ok, device: {id, label}, replaced}`. Approves a watch's setup code; the watch's `/v1/pair/claim` then gets its token. `replaced` is `true` when the same watch (same `hw`) was already paired: it keeps its id and name (`label` is ignored) and its old token stops working. Older Workers leave `replaced` out. |
 | `POST /history/api/watches/<id>/rename` | `{label}` | `{ok, device}`. Labels are one line, up to 40 characters. |
 | `POST /history/api/watches/<id>/unpair` | | Revokes its token and signs out its phones. Its items stay. |
 
@@ -199,10 +210,14 @@ own counters (see the README).
 
 ## Changes
 
-- **1.1** (2026-12): added, nothing removed. Dashboard sign-in for devices (`/v1/web/link`) and for
-  apps (`/history/api/web/<id>`), error codes `bad_code`, `not_set_up` and `wrong_number`. `GET /` is
-  now the dashboard instead of the "running" page.
 - **1** (2026-12): first release as Pocket AI Server. Compared with the earlier DasOrb proxy, token
   prefixes are now `pai_dev_` (was `dso_`) and `pai_app_` (was `dsm_`), the browser cookie is
   `__Host-pocket_ai_session`, and the default device label is `Watch`. Routes, fields and error
   codes are unchanged.
+- **1** (2026-12, additive): optional `{hw}` body on `POST /v1/pair/start`, so a device that pairs
+  again keeps its id, name and history; `replaced` in the `POST /history/api/watches/pair` reply;
+  optional `X-Watch-HW` header on `GET /v1/status`; `DELETE /v1/device?keep=1`. Nothing was removed
+  or renamed, and devices that send none of these behave as before.
+- **1.1** (2026-12): added, nothing removed. Dashboard sign-in for devices (`/v1/web/link`) and for
+  apps (`/history/api/web/<id>`), error codes `bad_code`, `not_set_up` and `wrong_number`. `GET /` is
+  now the dashboard instead of the "running" page.

@@ -37,14 +37,16 @@
 //   GET  /history/api/watches                -> { watches: [{ id, label, created, items, last }] }
 //   POST /history/api/watches/pair { code, label? }   approve a watch's setup code (AI › Set up, step 2)
 //                                            instead of pasting the Gemini key on /s/<code>.
-//                                            -> { ok, device: { id, label } }; the watch's /v1/pair/claim gets its token
+//                                            -> { ok, device: { id, label }, replaced }; the watch's /v1/pair/claim gets its token
+//                                            replaced: true when the same watch (same hw) was paired before: it keeps
+//                                            its id, name and history, `label` is ignored, and its old token stops working.
 //   POST /history/api/watches/<id>/rename { label }  -> { ok, device }
 //   POST /history/api/watches/<id>/unpair    revoke its token and sign out its phones; its items stay
 
 import { HttpError, json, type Env } from "./env.ts";
 import * as h from "./history.ts";
 import {
-  getPairing, listDevices, mintDevice, renameDevice, revokeDeviceById, sameString, savePairing, sha256hex, watchLabel,
+  getPairing, listDevices, pairDevice, renameDevice, revokeDeviceById, sameString, savePairing, sha256hex, watchLabel,
 } from "./tokens.ts";
 import { getGeminiKey, setGeminiKey } from "./store.ts";
 import * as gemini from "./gemini.ts";
@@ -348,11 +350,12 @@ async function watchesApi(req: Request, env: Env, api: string, m: string, device
     }
     // A paired watch's settings mode (Configure › Change key) isn't a new watch.
     if (pairing.trustedDevice) return json({ error: "settings_mode", message: "This watch is already paired. Nothing to do." }, 409);
-    const { token, device: d } = await mintDevice(env, watchLabel(label));
+    // The same watch pairing again (same hw) keeps its id and name; the label sent here is then ignored.
+    const { token, device: d, replaced } = await pairDevice(env, watchLabel(label), pairing.hw);
     pairing.status = "done";
     pairing.token = token;
     await savePairing(env, pairing);
-    return json({ ok: true, device: { id: d.id, label: d.label } });
+    return json({ ok: true, device: { id: d.id, label: d.label }, replaced });
   }
 
   if ((r = /^\/watches\/([A-Za-z0-9_-]{4,20})\/rename$/.exec(api)) && m === "POST") {
