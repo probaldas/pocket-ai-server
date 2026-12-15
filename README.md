@@ -252,7 +252,10 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
 
 - **One watch**: from the watch, **AI › Configure** opens a page that lists paired watches, with an
   Unpair button. Memo's Watch tab can unpair too. Unpairing from the watch itself also deletes its
-  history; unpairing from Memo keeps it.
+  history; unpairing from Memo keeps it. A watch that is still listed and runs **AI › Set up**
+  again (after it lost its token, say) keeps its id, name and history instead of showing up twice,
+  as long as its firmware sends its hardware id (`hw`, see API.md); older firmware pairs as a new
+  watch.
 - **A signed-in phone or browser**: in the history settings, sign it out.
 - **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV:
   ```sh

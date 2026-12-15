@@ -2,14 +2,15 @@
 // Gemini key. Like a tiny server-side app with one `fetch` entry point.
 //
 // Watch API (all JSON unless noted; auth = `Authorization: Bearer <device token>`):
-//   POST   /v1/pair/start                 -> { code, secret, url, expires_in }  (auth optional: paired watch = settings mode)
+//   POST   /v1/pair/start  {hw?}          -> { code, secret, url, expires_in }  (auth optional: paired watch = settings mode)
+//          hw = the watch's hardware id (32 lowercase hex); when the same watch pairs again it keeps its id.
 //   POST   /v1/pair/claim  {code,secret}  -> 202 { status:"waiting" } | 200 { status:"done", token? }
-//   GET    /v1/status                     -> usage today, limits, models               (auth)
+//   GET    /v1/status                     -> usage today, limits, models               (auth)  X-Watch-HW: <hw> saves hw once
 //   POST   /v1/transcribe  body: audio/wav -> { title, original, clean, provider }       (auth)  ?model=lite|flash&lang=en
 //   POST   /v1/live        body: audio/wav -> { heard, reply, provider }                (auth)  ?model=…&lang=…&new=1
 //   POST   /v1/speak       { text, voice? } -> audio/wav (or audio/mpeg from the backup) (auth)
 //   DELETE /v1/live                       -> forget the conversation                   (auth)
-//   DELETE /v1/device                     -> unpair this watch (and delete its history) (auth)
+//   DELETE /v1/device                     -> unpair this watch (and delete its history) (auth)  ?keep=1 keeps its history
 // The Memo app sends its owner session (`Bearer pai_app_…`, from POST /history/api/owner)
 // instead of a device token, for /v1/status, /v1/transcribe, /v1/live and /v1/speak only.
 // AI history (needs the DB binding; see history-api.ts for the full list):
@@ -25,8 +26,8 @@ import { clearHistory, getConversation, getGeminiKey, getUsage, record, setGemin
 import * as history from "./history.ts";
 import { historyPhone, historyWatch } from "./history-api.ts";
 import {
-  MAX_ATTEMPTS, PAIR_TTL_SECONDS, authDevice, base64url, getPairing, listDevices, mintToken, newPairCode,
-  randomBytes, revokeDeviceById, revokeToken, sameString, savePairing, sha256hex, type Pairing,
+  MAX_ATTEMPTS, PAIR_TTL_SECONDS, authDeviceEntry, base64url, getPairing, listDevices, newPairCode, pairDevice,
+  randomBytes, rememberHw, revokeDeviceById, revokeToken, sameString, savePairing, sha256hex, watchHw, type Pairing,
 } from "./tokens.ts";
 import { expiredPage, homePage, setupPage } from "./setup-page.ts";
 
@@ -71,16 +72,22 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (p.startsWith("/v1/")) {
     // The Memo app (owner session) may use the AI, but not the watch-only endpoints.
     if (history.readAppToken(req)) return appAi(req, env, url);
-    const device = await authDevice(env, req);
+    const entry = await authDeviceEntry(env, req);
+    const device = entry.device;
     if (p === "/v1/history" || p.startsWith("/v1/history/")) return historyWatch(req, env, url, device.id);
-    if (p === "/v1/status" && m === "GET") return status(env);
+    if (p === "/v1/status" && m === "GET") {
+      await rememberHw(env, entry, req.headers.get("x-watch-hw")); // older pairings learn their hw here
+      return status(env);
+    }
     if (p === "/v1/transcribe" && m === "POST") return transcribe(req, env, url, device.id);
     if (p === "/v1/live" && m === "POST") return live(req, env, url, device.id);
     if (p === "/v1/live" && m === "DELETE") { await clearHistory(env, device.id); return json({ ok: true }); }
     if (p === "/v1/speak" && m === "POST") return speak(req, env);
     if (p === "/v1/device" && m === "DELETE") {
       await revokeToken(env, req);
-      await history.forgetDevice(env, device.id);
+      // keep=1: the watch is tidying up before it forgets its address; its history stays for a re-pair.
+      if (url.searchParams.get("keep") === "1") await history.forgetWatchSessions(env, device.id);
+      else await history.forgetDevice(env, device.id);
       return json({ ok: true });
     }
   }
@@ -126,13 +133,26 @@ async function body<T>(req: Request): Promise<T> {
 // ---------------- pairing ----------------
 
 async function pairStart(req: Request, env: Env, url: URL): Promise<Response> {
+  // Optional body { hw }: the watch's hardware id. No body, {} or bad JSON all mean "none".
+  let hw: string | undefined;
+  try {
+    hw = watchHw((JSON.parse(await req.text()) as { hw?: unknown } | null)?.hw);
+  } catch {
+    hw = undefined;
+  }
+
   // A paired watch opening setup from Configure gets "settings mode".
   let trustedDevice: string | undefined;
-  if (req.headers.get("authorization")) trustedDevice = (await authDevice(env, req)).id;
+  if (req.headers.get("authorization")) {
+    const entry = await authDeviceEntry(env, req);
+    trustedDevice = entry.device.id;
+    await rememberHw(env, entry, hw);
+  }
 
   const code = await newPairCode(env);
   const secret = base64url(randomBytes(24));
   const pairing: Pairing = { code, secretHash: await sha256hex(secret), created: Date.now(), trustedDevice, status: "waiting", attempts: 0 };
+  if (hw) pairing.hw = hw;
   await savePairing(env, pairing);
   return json({ code, secret, url: `${url.origin}/s/${code}`, expires_in: PAIR_TTL_SECONDS, settings: !!trustedDevice });
 }
@@ -166,7 +186,7 @@ async function phone(req: Request, env: Env, code: string, sub: string): Promise
   // Device list and unpair are only for settings mode (opened by a paired watch).
   if (!pairing.trustedDevice) return json({ error: "forbidden", message: "Open this from AI › Configure on a paired watch." }, 403);
   if (sub === "/devices" && m === "GET") {
-    const devices = (await listDevices(env)).map(({ device }) => ({ ...device, self: device.id === pairing.trustedDevice }));
+    const devices = (await listDevices(env)).map(({ device: { id, label, created } }) => ({ id, label, created, self: id === pairing.trustedDevice }));
     devices.sort((a, b) => a.created.localeCompare(b.created));
     return json({ devices });
   }
@@ -212,7 +232,8 @@ async function submitKey(req: Request, env: Env, pairing: Pairing): Promise<Resp
   }
 
   pairing.status = "done";
-  if (!pairing.trustedDevice) pairing.token = await mintToken(env);
+  // The same watch pairing again (same hw) keeps its id, name and history.
+  if (!pairing.trustedDevice) pairing.token = (await pairDevice(env, "Watch", pairing.hw)).token;
   await savePairing(env, pairing);
   return json({ ok: true, message });
 }
