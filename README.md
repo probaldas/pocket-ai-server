@@ -149,6 +149,10 @@ Record up to 2 minutes on the watch, or longer in Memo. The Worker returns a sho
 **original** words, and a **clean** version without filler words and false starts. You can choose
 the fast model (`lite`) or the better one (`flash`).
 
+A recording with no speech (silence, noise, only "um") comes back as "nothing heard" and isn't
+saved, so the AI never gets a chance to invent a note. Clips under half a second don't reach
+Gemini at all.
+
 ### Live voice chat
 
 Push to talk. The Worker sends back what it heard and a short spoken reply. It remembers about ten

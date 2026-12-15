@@ -88,7 +88,9 @@ export async function transcribe(env: Env, key: string, model: string, wav: Uint
           "clean: the same text with fillers, false starts and repeats removed, correct punctuation and " +
           "capitalisation, and paragraph breaks. Do not add, summarise or answer anything.\n" +
           "title: a 2 to 5 word title.\n" +
-          "If there is no speech, return empty strings." +
+          "If there is no speech (silence, noise, music, or only sounds like um), return empty strings " +
+          "for all three. Never guess or invent words: clean must only contain words that are in original, " +
+          "so if original is empty, clean is empty too." +
           (lang ? ` The speaker is probably using language "${lang}".` : ""),
       }],
     },
