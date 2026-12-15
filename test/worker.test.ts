@@ -1227,4 +1227,5 @@ test("dashboard: the Worker's name comes from its address", () => {
   assert.equal(workerName(new URL("https://ai.example.com/"), env), "ai.example.com");
   assert.equal(workerName(new URL("http://localhost:8787/"), env), "DasOrb (local)");
   assert.equal(workerName(new URL("http://127.0.0.1:8787/"), {} as any), "Pocket AI (local)");
+  assert.equal(workerName(new URL("http://localhost:8787/"), { WORKER_NAME: "dasorb" } as any), "dasorb");
 });

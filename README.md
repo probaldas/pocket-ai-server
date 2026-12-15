@@ -224,6 +224,7 @@ need an update.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `ASSISTANT_NAME` | `Pocket AI` | The name the Live assistant answers to. |
+| `WORKER_NAME` | the workers.dev subdomain | The name the dashboard shows. Set it in `.dev.vars` for `wrangler dev`, or for a custom domain. |
 | `MODEL_LITE` | `gemini-3.5-flash-lite` | The fast model (`?model=lite`, the default). |
 | `MODEL_FLASH` | `gemini-3.8-flash` | The better model (`?model=flash`). |
 | `MODEL_TTS` | `gemini-3.8-flash-lite-tts` | Text to speech. |

@@ -41,10 +41,12 @@ async function body<T>(req: Request): Promise<T> {
 const browserName = (req: Request) => h.phoneLabel(req.headers.get("user-agent") ?? "");
 const signedIn = (cookie: string) => ({ "set-cookie": h.sessionCookie(cookie) });
 /**
- * "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. `wrangler dev` (localhost) can't
- * know the deployed name, so it shows the assistant's name marked as local.
+ * Cloudflare doesn't tell a Worker its own name, so it comes from the address:
+ * "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. The optional WORKER_NAME var
+ * overrides it (handy in `wrangler dev`, where the address is just localhost).
  */
 export const workerName = (url: URL, env: Env) => {
+  if (env.WORKER_NAME) return env.WORKER_NAME;
   const host = url.hostname;
   if (host.endsWith(".workers.dev")) return host.split(".")[0];
   if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return `${env.ASSISTANT_NAME || "Pocket AI"} (local)`;
