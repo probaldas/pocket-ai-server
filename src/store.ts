@@ -15,7 +15,11 @@ interface State {
   usage: Record<string, number>;
   /** Recent Live turns per device, so follow-up questions have context. */
   history: Record<string, { at: number; turns: Turn[]; item?: string }>;
+  /** Earlier days' counters, newest last, for the dashboard's estimates. Rides in the same record: no extra writes. */
+  past?: { day: string; usage: Record<string, number> }[];
 }
+
+export const KEEP_PAST_DAYS = 30;
 
 const HISTORY_MINUTES = 10; // a Live conversation forgets after 10 quiet minutes
 const HISTORY_TURNS = 8;
@@ -37,6 +41,7 @@ async function load(env: Env): Promise<State> {
   const day = pacificDay();
   if (!s) return { day, usage: {}, history: {} };
   if (s.day !== day) {
+    if (Object.keys(s.usage).length) s.past = [...(s.past ?? []), { day: s.day, usage: s.usage }].slice(-KEEP_PAST_DAYS);
     s.day = day;
     s.usage = {};
   }
@@ -46,6 +51,12 @@ async function load(env: Env): Promise<State> {
 export async function getUsage(env: Env): Promise<{ day: string; usage: Record<string, number> }> {
   const s = await load(env);
   return { day: s.day, usage: s.usage };
+}
+
+/** Today's counters and up to 30 earlier days (only days with use), oldest first. */
+export async function getUsageHistory(env: Env): Promise<{ day: string; usage: Record<string, number> }[]> {
+  const s = await load(env);
+  return [...(s.past ?? []), { day: s.day, usage: s.usage }];
 }
 
 export async function getHistory(env: Env, deviceId: string): Promise<Turn[]> {

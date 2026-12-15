@@ -7,6 +7,7 @@ import worker from "../src/index.ts";
 import { pcmToWav } from "../src/audio.ts";
 import { DatabaseSync } from "node:sqlite";
 import { _resetSchemaCache } from "../src/history.ts";
+import { workerName } from "../src/dashboard-api.ts";
 
 // ---------- fakes ----------
 
@@ -954,4 +955,277 @@ test("live prompt uses ASSISTANT_NAME, with a default", async () => {
   assert.match(livePrompt({}), /^You are Pocket AI, /);
   assert.match(livePrompt({ ASSISTANT_NAME: "DasOrb" }), /^You are DasOrb, /);
   assert.match(livePrompt({ ASSISTANT_NAME: "  " }), /^You are Pocket AI, /);
+});
+
+// ---------- dashboard ----------
+
+import { _resetAnalyticsCache } from "../src/analytics.ts";
+
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+const DESK = { origin: ORIGIN, "user-agent": MAC };
+
+// Fake Cloudflare GraphQL Analytics API.
+let cfCalls: { auth: string; query: string; variables: any }[] = [];
+let cfDisabled = new Set<string>();
+const prevFetch = globalThis.fetch;
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = String(input);
+  if (url === "https://api.cloudflare.com/client/v4/graphql") {
+    const { query, variables } = JSON.parse(init.body);
+    cfCalls.push({ auth: init.headers.authorization, query, variables });
+    if (init.headers.authorization !== "Bearer cf-read-token") return Response.json({ errors: [{ message: "Authentication error" }] });
+    if (query.includes("settings{")) {
+      const names = ["workersInvocationsAdaptive", "kvOperationsAdaptiveGroups", "kvStorageAdaptiveGroups", "d1AnalyticsAdaptiveGroups", "d1StorageAdaptiveGroups"];
+      return Response.json({ data: { viewer: { accounts: [{ settings: Object.fromEntries(names.map((n) => [n, { enabled: !cfDisabled.has(n) }])) }] } } });
+    }
+    const rows =
+      query.includes("dimensions{scriptName}") ? [{ dimensions: { scriptName: "dasorb" }, sum: { requests: 900, errors: 2 } }]
+      : query.includes("workersInvocationsAdaptive") ? [{ dimensions: { date: "2026-12-13" }, sum: { requests: 400, errors: 1, subrequests: 300 }, quantiles: { cpuTimeP50: 2000, cpuTimeP99: 6000 } }]
+      : query.includes("kvOperationsAdaptiveGroups") ? [
+        { dimensions: { date: "2026-12-13", actionType: "read" }, sum: { requests: 500 } },
+        { dimensions: { date: "2026-12-13", actionType: "write" }, sum: { requests: 120 } }]
+      : query.includes("kvStorageAdaptiveGroups") ? [
+        { dimensions: { date: "2026-12-13", namespaceId: "ns1" }, max: { keyCount: 14, byteCount: 4800 } },
+        { dimensions: { date: "2026-12-12", namespaceId: "ns1" }, max: { keyCount: 13, byteCount: 4700 } }]
+      : query.includes("d1AnalyticsAdaptiveGroups") ? [{ dimensions: { date: "2026-12-13" }, sum: { readQueries: 50, writeQueries: 10, rowsRead: 5000, rowsWritten: 300 } }]
+      : [{ dimensions: { date: "2026-12-13", databaseId: "db1" }, max: { databaseSizeBytes: 3_400_000 } }];
+    return Response.json({ data: { viewer: { accounts: [{ rows }] } } });
+  }
+  return prevFetch(input, init);
+}) as typeof fetch;
+
+beforeEach(() => { _resetAnalyticsCache(); cfCalls = []; cfDisabled = new Set(); });
+
+/** Watch shows a code; a computer types it. Returns the browser's cookie header. */
+async function dashboardViaWatch(token: string): Promise<string> {
+  const link = await j(await call("POST", "/v1/web/link", { token }));
+  assert.match(link.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(link.url, `${ORIGIN}/?c=${link.code.replace("-", "")}`);
+  const r = await call("POST", "/dashboard/api/signin", { json: { code: link.code.toLowerCase().replace("-", " ") }, headers: DESK });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  return r.headers.get("set-cookie")!.split(";")[0];
+}
+
+test("dashboard: signed out, / is the sign-in page and the API refuses", async () => {
+  const page = await call("GET", "/");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /data-page="signin"/);
+  assert.match(html, /data-worker="pocket-ai-server"/);
+  assert.match(html, /<title>Sign in · pocket-ai-server<\/title>/);
+  assert.match(page.headers.get("content-security-policy")!, /script-src 'self'/);
+  assert.equal((await call("GET", "/dashboard/api/overview")).status, 401);
+  assert.equal((await call("GET", "/dashboard/api/devices")).status, 401);
+});
+
+test("dashboard: the watch's code signs a browser in once, and the watch sees it", async () => {
+  const token = await pairNewWatch();
+  const link = await j(await call("POST", "/v1/web/link", { token }));
+  assert.equal((await j(await call("GET", `/v1/web/link/${link.code}`, { token }))).status, "waiting");
+  const r = await call("POST", "/dashboard/api/signin", { json: { code: link.code }, headers: DESK });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("set-cookie")!, /__Host-pocket_ai_session=.*HttpOnly; Secure; SameSite=Strict/);
+  const cookie = r.headers.get("set-cookie")!.split(";")[0];
+  assert.deepEqual(await j(await call("GET", `/v1/web/link/${link.code}`, { token })), { status: "done", browser: "Mac · Chrome" });
+  // used once
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { code: link.code }, headers: DESK })).status, 410);
+  // the page is now the dashboard, and the session sees everything
+  assert.match(await (await call("GET", "/", { cookie })).text(), /data-page="dash"/);
+  const o = await j(await call("GET", "/dashboard/api/overview", { cookie }));
+  assert.equal(o.worker, "pocket-ai-server");
+  assert.equal(o.key.saved, true);
+  assert.deepEqual(o.analytics, { cloudflare: false });
+  assert.equal(o.me.label, "Mac · Chrome");
+  // another watch's code from another watch can't be checked by this one
+  const other = await pairNewWatch();
+  assert.equal((await j(await call("GET", `/v1/web/link/${link.code}`, { token: other }))).status, "expired");
+});
+
+test("dashboard: codes expire after 5 minutes, and wrong codes are limited", async () => {
+  const token = await pairNewWatch();
+  const link = await j(await call("POST", "/v1/web/link", { token }));
+  await env.DB.prepare("UPDATE web_signins SET expires = ?").bind(Date.now() - 1).run();
+  assert.equal((await j(await call("GET", `/v1/web/link/${link.code}`, { token }))).status, "expired");
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { code: link.code }, headers: DESK })).status, 410);
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { code: "nope" }, headers: DESK })).status, 400);
+  for (let i = 0; i < 4; i++) await call("POST", "/dashboard/api/signin", { json: { code: "AAAA-AAAA" }, headers: DESK });
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { code: "AAAA-AAAA" }, headers: DESK })).status, 429);
+});
+
+test("dashboard: the Gemini key signs in; a wrong key doesn't; changes from other sites are refused", async () => {
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { key: GOOD_KEY }, headers: DESK })).status, 409, "no key yet");
+  await pairNewWatch();
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { key: OTHER_KEY }, headers: DESK })).status, 401);
+  assert.equal((await call("POST", "/dashboard/api/signin", { json: { key: GOOD_KEY }, headers: { origin: "https://evil.example", "user-agent": MAC } })).status, 403);
+  const r = await call("POST", "/dashboard/api/signin", { json: { key: ` ${GOOD_KEY} ` }, headers: DESK });
+  assert.equal(r.status, 200);
+  assert.ok(r.headers.get("set-cookie"));
+});
+
+test("dashboard: a watch's history cookie isn't a dashboard session", async () => {
+  const token = await pairNewWatch();
+  const { cookie } = await signInPhone(token);
+  assert.match(await (await call("GET", "/", { cookie })).text(), /data-page="signin"/);
+  assert.equal((await call("GET", "/dashboard/api/overview", { cookie })).status, 403);
+});
+
+test("dashboard: Memo approves a browser by scanning its QR and picking its number", async () => {
+  await pairNewWatch();
+  const memo = (await j(await call("POST", "/history/api/owner", { json: { key: GOOD_KEY, label: "iPhone · Memo" }, headers: APP }))).token;
+  const start = await j(await call("POST", "/dashboard/api/memo/start", { json: {}, headers: DESK }));
+  assert.match(start.id, /^[A-Z2-9]{16}$/);
+  assert.match(start.qr, /^<svg /);
+  assert.ok(start.match >= 10 && start.match <= 99);
+  assert.ok(!JSON.stringify(await env.DB.prepare("SELECT * FROM web_signins").all()).includes(start.secret), "only hashes stored");
+  assert.deepEqual(await j(await call("POST", "/dashboard/api/memo/poll", { json: { id: start.id, secret: start.secret }, headers: DESK })), { status: "waiting" });
+  // the poll secret is needed: the QR alone can't collect the session
+  assert.equal((await j(await call("POST", "/dashboard/api/memo/poll", { json: { id: start.id, secret: "x" }, headers: DESK }))).status, "expired");
+  const info = await j(await call("GET", `/history/api/web/${start.id}`, { token: memo }));
+  assert.equal(info.browser, "Mac · Chrome");
+  assert.equal(info.choices.length, 3);
+  assert.ok(info.choices.includes(start.match));
+  const ok = await call("POST", `/history/api/web/${start.id}/approve`, { token: memo, json: { match: start.match }, headers: APP });
+  assert.equal(ok.status, 200);
+  const p = await call("POST", "/dashboard/api/memo/poll", { json: { id: start.id, secret: start.secret }, headers: DESK });
+  assert.equal((await j(p.clone())).status, "approved");
+  const cookie = p.headers.get("set-cookie")!.split(";")[0];
+  assert.equal((await call("GET", "/dashboard/api/overview", { cookie })).status, 200);
+  // collected once
+  assert.equal((await j(await call("POST", "/dashboard/api/memo/poll", { json: { id: start.id, secret: start.secret }, headers: DESK }))).status, "expired");
+});
+
+test("dashboard: a wrong number declines the request; only an owner Memo can approve", async () => {
+  const token = await pairNewWatch();
+  const memo = (await j(await call("POST", "/history/api/owner", { json: { key: GOOD_KEY }, headers: APP }))).token;
+  const start = await j(await call("POST", "/dashboard/api/memo/start", { json: {}, headers: DESK }));
+  // a Memo signed in for one watch, and a browser, may not approve
+  const { token: oneWatch } = await j(await call("POST", "/history/api/owner", { json: { key: GOOD_KEY, device: (await j(await call("GET", "/history/api/watches", { token: memo }))).watches[0].id }, headers: APP }));
+  assert.equal((await call("GET", `/history/api/web/${start.id}`, { token: oneWatch })).status, 403);
+  const browser = await dashboardViaWatch(token);
+  assert.equal((await call("GET", `/history/api/web/${start.id}`, { cookie: browser })).status, 403);
+  const wrong = start.match === 99 ? 98 : start.match + 1;
+  const r = await call("POST", `/history/api/web/${start.id}/approve`, { token: memo, json: { match: wrong }, headers: APP });
+  assert.equal(r.status, 409);
+  assert.equal((await j(r)).error, "wrong_number");
+  assert.equal((await j(await call("POST", "/dashboard/api/memo/poll", { json: { id: start.id, secret: start.secret }, headers: DESK }))).status, "declined");
+  assert.equal((await call("GET", `/history/api/web/${start.id}`, { token: memo })).status, 410);
+});
+
+test("dashboard: Memo QRs per network address are limited", async () => {
+  for (let i = 0; i < 60; i++) assert.equal((await call("POST", "/dashboard/api/memo/start", { json: {}, headers: DESK })).status, 200);
+  assert.equal((await call("POST", "/dashboard/api/memo/start", { json: {}, headers: DESK })).status, 429);
+});
+
+test("dashboard: devices list, rename, unpair and revoke", async () => {
+  const a = await pairNewWatch();
+  await pairNewWatch();
+  const cookie = await dashboardViaWatch(a);
+  await call("POST", "/history/api/owner", { json: { key: GOOD_KEY, label: "iPhone · Memo" }, headers: APP });
+  const { cookie: phone } = await signInPhone(a);
+  const d = await j(await call("GET", "/dashboard/api/devices", { cookie }));
+  assert.equal(d.watches.length, 2);
+  assert.equal(d.sessions.length, 3);
+  const me = d.sessions.find((s: any) => s.self);
+  assert.deepEqual([me.label, me.owner, me.app], ["Mac · Chrome", true, false]);
+  const app = d.sessions.find((s: any) => s.label === "iPhone · Memo");
+  assert.deepEqual([app.owner, app.app], [true, true]);
+  const ph = d.sessions.find((s: any) => s.label === "iPhone · Safari");
+  assert.deepEqual([ph.owner, ph.app, ph.scope_label], [false, false, "Watch"]);
+
+  const w = d.watches[1];
+  assert.equal((await j(await call("POST", `/dashboard/api/watches/${w.id}/rename`, { cookie, json: { label: "Kitchen <b>" }, headers: DESK }))).device.label, "Kitchen b");
+  // unpairing watch a signs out the phone it signed in
+  assert.equal((await call("POST", `/dashboard/api/watches/${d.watches[0].id}/unpair`, { cookie, json: {}, headers: DESK })).status, 200);
+  assert.equal((await call("GET", "/v1/status", { token: a })).status, 401);
+  assert.equal((await call("GET", "/history/api/items", { cookie: phone })).status, 401);
+  // revoke Memo, then sign this browser out
+  assert.equal((await call("POST", `/dashboard/api/sessions/${app.id}/signout`, { cookie, json: {}, headers: DESK })).status, 200);
+  const left = await j(await call("GET", "/dashboard/api/devices", { cookie }));
+  assert.equal(left.watches.length, 1);
+  assert.deepEqual(left.sessions.map((s: any) => s.label), ["Mac · Chrome"]);
+  const out = await call("POST", `/dashboard/api/sessions/${me.id}/signout`, { cookie, json: {}, headers: DESK });
+  assert.match(out.headers.get("set-cookie")!, /Max-Age=0/);
+  assert.equal((await call("GET", "/dashboard/api/overview", { cookie })).status, 401);
+});
+
+test("dashboard: without the Cloudflare secrets, its metrics say not configured and nothing is called", async () => {
+  const cookie = await dashboardViaWatch(await pairNewWatch());
+  assert.deepEqual(await j(await call("GET", "/dashboard/api/metrics/cloudflare", { cookie })), { configured: false });
+  assert.equal(cfCalls.length, 0);
+});
+
+test("dashboard: Cloudflare numbers are fetched, reshaped, cached, and the token never leaves", async () => {
+  const cookie = await dashboardViaWatch(await pairNewWatch());
+  env.CF_API_TOKEN = "cf-read-token"; env.CF_ACCOUNT_ID = "acct123";
+  const res = await call("GET", "/dashboard/api/metrics/cloudflare?days=30", { cookie });
+  const text = await res.text();
+  assert.ok(!text.includes("cf-read-token"));
+  const m = JSON.parse(text);
+  assert.equal(m.days, 30);
+  assert.equal(cfCalls.every((c) => c.variables.a === "acct123"), true);
+  assert.deepEqual(m.workers.daily[0], { date: "2026-12-13", requests: 400, errors: 1, subrequests: 300, cpu_p50_us: 2000, cpu_p99_us: 6000 });
+  assert.deepEqual(m.workers.scripts, [{ name: "dasorb", requests: 900, errors: 2 }]);
+  assert.deepEqual(m.kv.daily, [{ date: "2026-12-13", read: 500, write: 120 }]);
+  assert.deepEqual(m.kv.storage, [{ namespace: "ns1", date: "2026-12-13", keys: 14, bytes: 4800 }], "latest day per namespace");
+  assert.equal(m.d1.daily[0].rowsWritten, 300);
+  assert.equal(m.d1.storage[0].bytes, 3_400_000);
+  assert.equal(m.limits.kv_writes_day, 1000);
+  const n = cfCalls.length;
+  await call("GET", "/dashboard/api/metrics/cloudflare?days=30", { cookie });
+  assert.equal(cfCalls.length, n, "cached");
+  await call("GET", "/dashboard/api/metrics/cloudflare?days=30&fresh=1", { cookie });
+  assert.equal(cfCalls.length, n * 2, "refresh");
+});
+
+test("dashboard: Cloudflare datasets the plan lacks are skipped, and API errors are shown", async () => {
+  const cookie = await dashboardViaWatch(await pairNewWatch());
+  env.CF_API_TOKEN = "cf-read-token"; env.CF_ACCOUNT_ID = "acct123";
+  cfDisabled = new Set(["d1AnalyticsAdaptiveGroups"]);
+  const m = await j(await call("GET", "/dashboard/api/metrics/cloudflare", { cookie }));
+  assert.match(m.d1.error, /Not included/);
+  assert.ok(!cfCalls.some((c) => c.query.includes("rows:d1AnalyticsAdaptiveGroups")));
+  assert.ok(m.kv.daily);
+  env.CF_API_TOKEN = "wrong";
+  const bad = await j(await call("GET", "/dashboard/api/metrics/cloudflare?fresh=1", { cookie }));
+  assert.equal(bad.workers.error, "Authentication error");
+});
+
+test("dashboard: Gemini estimates come from the Worker's own counters, kept for 30 days in the same KV record", async () => {
+  const token = await pairNewWatch();
+  const cookie = await dashboardViaWatch(token);
+  await transcribeOnce(token);
+  await liveOnce(token);
+  await call("POST", "/v1/transcribe?model=flash", { body: wav(), type: "audio/wav", token });
+  const m = await j(await call("GET", "/dashboard/api/metrics/gemini?days=7", { cookie }));
+  assert.equal(m.source, "worker");
+  assert.equal(m.daily.length, 7);
+  assert.deepEqual(m.daily[6], { date: m.today, lite: 2, flash: 1, tts: 0, backup: 0 });
+  assert.deepEqual(m.limits, { lite: 500, flash: 20, tts: 15 });
+  // a new day: yesterday moves into `past` on the next write, without an extra write
+  const state = JSON.parse(await env.KV.get("state"));
+  state.day = "2026-12-01";
+  await env.KV.put("state", JSON.stringify(state));
+  const writes = env.KV.m.size;
+  await transcribeOnce(token);
+  assert.equal(env.KV.m.size, writes);
+  const after = JSON.parse(await env.KV.get("state"));
+  assert.deepEqual(after.past, [{ day: "2026-12-01", usage: { lite: 2, flash: 1 } }]);
+  const m30 = await j(await call("GET", "/dashboard/api/metrics/gemini?days=30", { cookie }));
+  assert.equal(m30.tracked_since, "2026-12-01");
+  assert.equal(m30.daily.at(-1).lite, 1);
+  // at most 30 earlier days are kept
+  after.past = Array.from({ length: 40 }, (_, i) => ({ day: `2025-01-${String(i + 1).padStart(2, "0")}`, usage: { lite: 1 } }));
+  after.day = "2026-12-02";
+  await env.KV.put("state", JSON.stringify(after));
+  await transcribeOnce(token);
+  assert.equal(JSON.parse(await env.KV.get("state")).past.length, 30);
+});
+
+test("dashboard: the Worker's name comes from its address", () => {
+  const env = { ASSISTANT_NAME: "DasOrb" } as any;
+  assert.equal(workerName(new URL("https://dasorb.someone.workers.dev/"), env), "dasorb");
+  assert.equal(workerName(new URL("https://ai.example.com/"), env), "ai.example.com");
+  assert.equal(workerName(new URL("http://localhost:8787/"), env), "DasOrb (local)");
+  assert.equal(workerName(new URL("http://127.0.0.1:8787/"), {} as any), "Pocket AI (local)");
+  assert.equal(workerName(new URL("http://localhost:8787/"), { WORKER_NAME: "dasorb" } as any), "dasorb");
 });

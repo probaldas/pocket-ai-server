@@ -13,8 +13,15 @@ export interface Env {
   /** Tests point this at a fake server. Defaults to Google's API. */
   GEMINI_BASE?: string;
 
+  /** Optional, for the dashboard's Cloudflare section (secrets): an API token with only
+   *  "Account Analytics: Read", and the account id it reads. */
+  CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+
   /** Optional: the name the Live assistant answers to. Defaults to "Pocket AI". */
   ASSISTANT_NAME?: string;
+  /** Optional: the name the dashboard shows. Defaults to the workers.dev subdomain. */
+  WORKER_NAME?: string;
 
   MODEL_LITE: string;
   MODEL_FLASH: string;

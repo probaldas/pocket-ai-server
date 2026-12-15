@@ -15,6 +15,8 @@
 //   phones    signed-in phones and apps (cookies or app tokens; only SHA-256 hashes are stored)
 //   links     one-time sign-in codes the watch shows as a QR (5 minutes, used once)
 //   attempts  failed owner sign-ins (Worker address + Gemini key), for retry limits
+//   web_signins  dashboard sign-in requests (watch code or Memo QR), 5 minutes, used once
+//   budgets   daily caps (for example, Memo sign-in QRs per network address)
 
 import { HttpError, type Env } from "./env.ts";
 import { base64url, randomBytes, sha256hex } from "./tokens.ts";
@@ -76,6 +78,13 @@ const SCHEMA = [
     hash TEXT PRIMARY KEY, device TEXT NOT NULL, item TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL,
     used INTEGER NOT NULL DEFAULT 0, phone TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, fails INTEGER NOT NULL, since INTEGER NOT NULL)`,
+  // Dashboard sign-in requests (web-auth.ts): a code the watch shows, or a QR the browser shows for Memo.
+  `CREATE TABLE IF NOT EXISTS web_signins (
+    hash TEXT PRIMARY KEY, kind TEXT NOT NULL, device TEXT NOT NULL DEFAULT '', poll TEXT NOT NULL DEFAULT '',
+    match INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'waiting',
+    created INTEGER NOT NULL, expires INTEGER NOT NULL)`,
+  // Daily counters that cap how often something may happen (dashboard-api.ts: Memo QRs).
+  `CREATE TABLE IF NOT EXISTS budgets (key TEXT PRIMARY KEY, day TEXT NOT NULL, n INTEGER NOT NULL)`,
 ];
 
 // Creating the tables on first use saves a deploy step (no `wrangler d1 migrations`).
@@ -477,13 +486,41 @@ export async function signIn(
     return { cookie: null, item: link.item, app: { ...s, device: link.device, device_label: name } };
   }
   if (current && current.device === link.device) return { cookie: null, item: link.item };
+  const cookie = await newCookieSession(env, link.device, label, await watchName(link.device));
+  return { cookie, item: link.item };
+}
+
+/** A new 30-day browser session. Returns the cookie value; only its hash is stored. */
+export async function newCookieSession(env: Env, device: string, label: string, deviceLabel: string): Promise<string> {
   const cookie = base64url(randomBytes(32));
   const now = Date.now();
   const d = await db(env);
   await d.prepare("INSERT INTO phones (id, hash, device, label, device_label, created, seen, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)")
-    .bind(newId(), await sha256hex(cookie), link.device, label, await watchName(link.device), now, now + SESSION_DAYS * DAY).run();
-  return { cookie, item: link.item };
+    .bind(newId(), await sha256hex(cookie), device, label, deviceLabel, now, now + SESSION_DAYS * DAY).run();
+  return cookie;
 }
+
+/** Every signed-in browser and app, with what each can see (for the dashboard's Devices list). */
+export async function listSessions(env: Env): Promise<(Phone & { device_label: string })[]> {
+  const d = await db(env);
+  const r = await d.prepare("SELECT id, device, label, device_label, created, seen, expires FROM phones WHERE expires > ? ORDER BY seen DESC")
+    .bind(Date.now()).all<Phone & { device_label: string }>();
+  return r.results;
+}
+
+/**
+ * Takes one from today's budget for `key`. False when today's `max` is used up.
+ * One row write.
+ */
+export async function spendBudget(env: Env, key: string, max: number, day = new Date().toISOString().slice(0, 10)): Promise<boolean> {
+  const d = await db(env);
+  const r = await d.prepare(`INSERT INTO budgets (key, day, n) VALUES (?1, ?2, 1) ON CONFLICT(key) DO UPDATE SET
+    n = CASE WHEN day = ?2 THEN n + 1 ELSE 1 END, day = ?2 RETURNING n`).bind(key, day).first<any>();
+  return (r?.n ?? 1) <= max;
+}
+
+/** For web-auth.ts, which keeps its own table in the same database. */
+export const historyDb = db;
 
 export async function listPhones(env: Env, device: string): Promise<Phone[]> {
   const d = await db(env);
@@ -559,6 +596,7 @@ export async function cleanUp(env: Env, now = Date.now()): Promise<{ items: numb
     d.prepare("DELETE FROM phones WHERE expires < ?").bind(now),
     d.prepare("DELETE FROM links WHERE expires < ?").bind(now - DAY), // keep a day so the page can say "already used"
     d.prepare("DELETE FROM attempts WHERE since < ?").bind(now - DAY),
+    d.prepare("DELETE FROM web_signins WHERE expires < ?").bind(now - DAY),
   ]);
   return { items: items.meta.changes };
 }

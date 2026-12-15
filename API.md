@@ -1,6 +1,6 @@
 # Pocket AI Server HTTP API
 
-API version: **1** (this document). It describes what devices in the field rely on.
+API version: **1.1** (this document). It describes what devices in the field rely on.
 
 Two kinds of clients depend on it:
 
@@ -26,7 +26,7 @@ A breaking change needs a firmware or app release first, and a note in this file
 | --- | --- | --- | --- |
 | Device token | `pai_dev_` + 43 characters | `Authorization: Bearer pai_dev_…` | A paired device (watch). Never expires; revoked by unpairing. |
 | App session | `pai_app_` + 43 characters | `Authorization: Bearer pai_app_…` | An app. Good for 30 days, extended each day it's used. |
-| Browser session | cookie `__Host-pocket_ai_session` | Cookie | The `/history` page. 30 days. |
+| Browser session | cookie `__Host-pocket_ai_session` | Cookie | The `/history` page and the dashboard. 30 days. |
 
 The Worker stores only SHA-256 hashes of all three. Treat them as opaque strings: clients should not
 parse them.
@@ -46,6 +46,7 @@ address typed by the user really is one.
 | 400 | `bad_request` | Missing or malformed body or parameter. |
 | 400 | `bad_key` | That isn't a Gemini key, or Google rejected it. |
 | 400 | `too_short` | The recording is under ~1,000 bytes. |
+| 400 | `bad_code` | Dashboard sign-in: that isn't an 8-character watch code. |
 | 401 | `unpaired` | No device token, or it was revoked. Set the device up again. |
 | 401 | `signed_out` | The app or browser session is missing, expired or signed out. |
 | 401 | `bad_key` | Owner sign-in: the key doesn't match this Worker. |
@@ -54,6 +55,8 @@ address typed by the user really is one.
 | 409 | `key_mismatch` | This Worker already has a different key. |
 | 409 | `key_locked` | The key is a Cloudflare secret and can't be changed from a page. |
 | 409 | `settings_mode` | The code came from an already-paired watch, so there's nothing to approve. |
+| 409 | `not_set_up` | Dashboard sign-in with the Gemini key, but the Worker has no key yet. |
+| 409 | `wrong_number` | Approving a browser: the number picked isn't the one the browser shows. The request is declined. |
 | 410 | `expired` | The setup or sign-in code expired or was already used. |
 | 413 | `too_long` | The recording is over 8 MB (about 4 minutes). |
 | 415 | `bad_audio` | Audio must be `audio/wav`. |
@@ -132,6 +135,8 @@ Auth: device token.
 | `GET /v1/history/settings` | `{save, keep_days, phones: [...]}` |
 | `POST /v1/history/settings` `{save?, keep_days?}` | The settings. `keep_days` is 0 (never), 7, 30 or 90. |
 | `DELETE /v1/history/phones/<id>` | `{ok}`. Signs out one phone. |
+| `POST /v1/web/link` | `{code, url, expires_in}`. Dashboard sign-in: `code` looks like `K7QM-4TZP` (8 characters from `ABCDEFGHJKMNPQRSTVWXYZ23456789`, shown with a dash). Show `url` as a QR and `code` under it. Works once, for 5 minutes (`expires_in` 300). Needs the history database (`503 no_history` without it). |
+| `GET /v1/web/link/<code>` | `{status: "waiting" \| "done" \| "expired", browser?}`. `browser` is a name like `Mac · Chrome` once used. Poll every 2 to 3 seconds while the code is shown. |
 
 ## History for apps and the browser
 
@@ -174,11 +179,32 @@ An owner session sees every device's items. A one-device session sees only that 
 | `POST /history/api/watches/<id>/rename` | `{label}` | `{ok, device}`. Labels are one line, up to 40 characters. |
 | `POST /history/api/watches/<id>/unpair` | | Revokes its token and signs out its phones. Its items stay. |
 
+### Approving a browser for the dashboard (owner app session only)
+
+The dashboard's sign-in page shows a QR with `https://<worker>/?m=<id>` (`id`: 16 characters, same
+alphabet as watch codes) and a two-digit number. The app scans it and asks the user to pick that number.
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /history/api/web/<id>` | | `{browser, created, choices: [n, n, n]}`. Three numbers from 10 to 99, one of them right. `410 expired` once used, declined or past 5 minutes. |
+| `POST /history/api/web/<id>/approve` | `{match}` | `{ok, status: "approved"}`. A wrong `match` gives `409 wrong_number` and declines the request. |
+| `POST /history/api/web/<id>/decline` | | `{ok, status: "declined"}` |
+
+A one-device app session or a browser cookie gets `403 forbidden`.
+
+## Dashboard
+
+`GET /` is the owner's dashboard. Its sign-in page offers the Memo QR, the watch code and the Gemini
+key, and each ends in a browser session with the owner scope. The page calls `/dashboard/api/*`, which
+is for that page only: it may change between releases, so devices and apps shouldn't depend on it.
+Cloudflare numbers there come from Cloudflare's GraphQL Analytics API; Gemini numbers are the Worker's
+own counters (see the README).
+
 ## Pages
 
 | Route | What it is |
 | --- | --- |
-| `GET /` | "Your Worker is running" page. |
+| `GET /` | The dashboard, or its sign-in page. Without the history database: a "running" page. |
 | `GET /s/<code>` | Device setup page. |
 | `GET /history[?c=<code>]` | The history page, or its sign-in page. |
 
@@ -192,3 +218,6 @@ An owner session sees every device's items. A one-device session sees only that 
   again keeps its id, name and history; `replaced` in the `POST /history/api/watches/pair` reply;
   optional `X-Watch-HW` header on `GET /v1/status`; `DELETE /v1/device?keep=1`. Nothing was removed
   or renamed, and devices that send none of these behave as before.
+- **1.1** (2026-12): added, nothing removed. Dashboard sign-in for devices (`/v1/web/link`) and for
+  apps (`/history/api/web/<id>`), error codes `bad_code`, `not_set_up` and `wrong_number`. `GET /` is
+  now the dashboard instead of the "running" page.

@@ -129,7 +129,17 @@ again.
 
 ### A browser
 
-On the watch, open **AI › Recent** and choose **All on phone**. Scan the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
+**Your notes** (`/history`): on the watch, open **AI › Recent** and choose **All on phone**. Scan
+the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
+
+**The dashboard** (your Worker's address, `/`): only you can open it. Sign the browser in with one of:
+
+- **Memo**: the page shows a QR code and a two-digit number. In Memo, open **Settings › Sign in a
+  browser**, scan the code, and tap the same number. The number check means a QR someone else made
+  can't be approved by mistake.
+- **The watch**: open **AI › Web sign-in**. Scan its QR code with a phone, or type the code under it
+  (like `K7QM-4TZP`) on a computer. It works once, for 5 minutes.
+- **Your Gemini key**: the way back in if no watch or Memo is signed in any more.
 
 ## Features
 
@@ -171,6 +181,41 @@ Every Transcribe result and Live chat is saved as **text**, never audio, in your
 - History is optional. Remove the `[[d1_databases]]` block from `wrangler.toml` and the AI still
   works without it.
 
+### Dashboard
+
+Your Worker's home page, for you only (see [A browser](#a-browser) to sign in):
+
+- **Health**: whether the Gemini key is saved, the backup is on, the history database is connected
+  and Cloudflare analytics are set up.
+- **Cloudflare free plan**: today's Worker requests, KV reads and writes and D1 rows against the free
+  limits, daily charts for the last 7 or 30 days, KV and D1 storage, CPU time, and requests per
+  Worker. Fetched from Cloudflare's analytics, which are sampled estimates, so at low traffic counts
+  round to tens.
+- **Gemini free tier**: requests per day by model and today's use against the limits in your config
+  (`LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS`), plus how often the backup answered. These are
+  **estimates counted by your Worker**, kept for 30 days inside the record it already writes once per
+  AI request, so they cost nothing extra. Google's own numbers can differ (for example, if you use the
+  same key elsewhere); AI Studio has the exact ones. Google only offers usage data through an API to
+  projects with billing, and turning billing on moves a key to the paid tier, so the Worker doesn't
+  use it.
+- **Devices**: watches, apps and browsers, in three lists. Rename, unpair or revoke them. If removing
+  one would leave no watch or Memo that can sign you in, it warns you first.
+
+**Cloudflare analytics setup** (a read-only token, like an App Store Connect key with only "Sales and
+Reports"). Until you add it, the section shows these steps.
+
+1. In the Cloudflare dashboard, open **Manage account › Account API tokens › Create Token**, then
+   **Custom token › Get started**. Set **Permissions** to **Account · Account Analytics · Read** and
+   nothing else. Leave the rest as is, then **Continue to summary › Create Token**.
+2. `npx wrangler secret put CF_API_TOKEN` and paste the token.
+3. `npx wrangler secret put CF_ACCOUNT_ID` and paste your account ID: the long hex string in the
+   dashboard's address, right after `dash.cloudflare.com/`.
+
+**Costs.** None. The Cloudflare free plan never bills: at a limit, requests fail until the next day.
+Cloudflare's analytics API is free (300 queries per 5 minutes; a dashboard load uses about 7, cached
+for 5 minutes). Opening the dashboard writes nothing to KV. Analytics keep about 31 days on the free
+plan, so charts go back 30 days at most. A dataset your plan doesn't include says so.
+
 ## Configuration
 
 Everything lives in `wrangler.toml`. Change a value, then run `npx wrangler deploy`. Devices never
@@ -179,11 +224,12 @@ need an update.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `ASSISTANT_NAME` | `Pocket AI` | The name the Live assistant answers to. |
+| `WORKER_NAME` | the workers.dev subdomain | The name the dashboard shows. Set it in `.dev.vars` for `wrangler dev`, or for a custom domain. |
 | `MODEL_LITE` | `gemini-3.5-flash-lite` | The fast model (`?model=lite`, the default). |
 | `MODEL_FLASH` | `gemini-3.8-flash` | The better model (`?model=flash`). |
 | `MODEL_TTS` | `gemini-3.8-flash-lite-tts` | Text to speech. |
 | `TTS_VOICE` | `Kore` | The default Gemini voice. |
-| `LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS` | `500`, `20`, `15` | Rough free daily limits. They only drive the usage meter; Google enforces the real ones. |
+| `LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS` | `500`, `20`, `15` | Rough free daily limits. They only drive the usage meters (watch and dashboard); Google enforces the real ones. |
 | `FALLBACK` | `on` | Use Workers AI when Gemini is unavailable. `on` or `off`. |
 | `FALLBACK_STT`, `FALLBACK_LLM`, `FALLBACK_TTS`, `FALLBACK_VOICE` | Whisper large v3 turbo, Llama 3.1 8B, Aura 2, `luna` | The backup models. |
 
@@ -195,6 +241,7 @@ Secrets (set with `npx wrangler secret put <NAME>`, never in a file):
 | Secret | What it does |
 | --- | --- |
 | `GEMINI_API_KEY` | Optional. Sets the key here instead of on a setup page. |
+| `CF_API_TOKEN`, `CF_ACCOUNT_ID` | Optional. The dashboard's Cloudflare numbers (read-only "Account Analytics: Read" token). |
 
 ### Your own settings without touching `wrangler.toml`
 
@@ -220,6 +267,10 @@ npm run dev:local
   setup code, and setup codes last 10 minutes.
 - **Owner sign-in** compares key hashes in constant time and allows 5 wrong tries per address per
   15 minutes, and 30 an hour overall. Addresses are stored hashed.
+- **The dashboard** opens only for a browser approved by a watch, by Memo (with a number check), or
+  with the Gemini key. Watch codes and Memo requests are stored as hashes, work once and last 5
+  minutes. Wrong codes count toward the same limit as wrong keys. The Cloudflare analytics token is
+  read-only, stays on the Worker and is never sent to the browser.
 - **Browser sessions** use a `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`.
   The one-time sign-in code is used up by the page's own POST, not by opening the link, so link
   previews can't burn it.
@@ -256,7 +307,7 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
   again (after it lost its token, say) keeps its id, name and history instead of showing up twice,
   as long as its firmware sends its hardware id (`hw`, see API.md); older firmware pairs as a new
   watch.
-- **A signed-in phone or browser**: in the history settings, sign it out.
+- **A signed-in phone or browser**: in the history settings or the dashboard's Devices list, sign it out.
 - **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV:
   ```sh
   npx wrangler kv key list --binding KV --remote
@@ -320,11 +371,18 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/history.ts` | D1: tables, saving, search, sign-in codes, sessions, rate limits, clean-up. |
 | `src/history-api.ts` | History endpoints for watches, the page and apps. |
 | `src/setup-page.ts`, `src/history-page.ts` | HTML for the setup and history pages. |
-| `public/` | Styles, the history page script and the font. |
+| `src/dashboard-api.ts`, `src/dashboard-page.ts` | The dashboard at `/` and its API. |
+| `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
+| `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
+| `src/qr.ts` | QR codes as SVG (uqr). |
+| `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
 
 ## License
 
-[MIT](LICENSE). The Urbanist font in `public/` is by the Urbanist Project Authors, under the
-[SIL Open Font License 1.1](https://openfontlicense.org).
+[MIT](LICENSE). The fonts in `public/` are under the
+[SIL Open Font License 1.1](https://openfontlicense.org): Urbanist by the Urbanist Project Authors,
+Inter by the Inter Project Authors, and Instrument Serif by the Instrument Serif Project Authors.
+The dashboard's look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
+QR codes are drawn with [uqr](https://github.com/unjs/uqr) (MIT).
