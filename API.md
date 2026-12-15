@@ -186,8 +186,8 @@ A one-device app session or a browser cookie gets `403 forbidden`.
 `GET /` is the owner's dashboard. Its sign-in page offers the Memo QR, the watch code and the Gemini
 key, and each ends in a browser session with the owner scope. The page calls `/dashboard/api/*`, which
 is for that page only: it may change between releases, so devices and apps shouldn't depend on it.
-Metrics there are fetched from Cloudflare's GraphQL Analytics API and Google Cloud Monitoring (see the
-README), never counted by the Worker.
+Cloudflare numbers there come from Cloudflare's GraphQL Analytics API; Gemini numbers are the Worker's
+own counters (see the README).
 
 ## Pages
 

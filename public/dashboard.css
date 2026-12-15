@@ -14,7 +14,7 @@
   --mono:ui-monospace,"SF Mono",Menlo,monospace;
   --r:20px;--r2:14px;
   /* charts: validated on the card surface (#0d1322), dataviz dark steps */
-  --s1:#338ced;--s2:#e76624;--one:#9887ef;--crit:#dc3c3d;--warn:#fbb315;--good:#0aac23;--grid:rgba(148,163,184,.12)
+  --s1:#338ced;--s2:#e76624;--s3:#00a888;--one:#9887ef;--crit:#dc3c3d;--warn:#fbb315;--good:#0aac23;--grid:rgba(148,163,184,.12)
 }
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
@@ -71,7 +71,8 @@ h3{font-weight:600;font-size:1rem;margin:0}
 @keyframes beam{to{--a:360deg}}
 .card header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .grid{display:grid;gap:16px}
-.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:1100px){.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .span2{grid-column:span 2}
 @media(max-width:900px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3,.g2{grid-template-columns:minmax(0,1fr)}.span2{grid-column:auto}}
 @media(max-width:520px){.g4{gap:10px}.wrap{padding:0 14px 48px}.card{padding:16px}.who{display:none}.tile .v{font-size:1.05rem}.tile small{display:none}.meter .row b{font-size:1.25rem}.meter .row{flex-wrap:wrap;gap:0 8px}}

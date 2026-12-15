@@ -16,7 +16,7 @@
 //   links     one-time sign-in codes the watch shows as a QR (5 minutes, used once)
 //   attempts  failed owner sign-ins (Worker address + Gemini key), for retry limits
 //   web_signins  dashboard sign-in requests (watch code or Memo QR), 5 minutes, used once
-//   budgets   daily caps on calls to Google's metrics API
+//   budgets   daily caps (for example, Memo sign-in QRs per network address)
 
 import { HttpError, type Env } from "./env.ts";
 import { base64url, randomBytes, sha256hex } from "./tokens.ts";
@@ -83,7 +83,7 @@ const SCHEMA = [
     hash TEXT PRIMARY KEY, kind TEXT NOT NULL, device TEXT NOT NULL DEFAULT '', poll TEXT NOT NULL DEFAULT '',
     match INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'waiting',
     created INTEGER NOT NULL, expires INTEGER NOT NULL)`,
-  // Daily counters that cap calls to outside services (analytics.ts), so a reload loop can't run up usage.
+  // Daily counters that cap how often something may happen (dashboard-api.ts: Memo QRs).
   `CREATE TABLE IF NOT EXISTS budgets (key TEXT PRIMARY KEY, day TEXT NOT NULL, n INTEGER NOT NULL)`,
 ];
 
@@ -510,7 +510,7 @@ export async function listSessions(env: Env): Promise<(Phone & { device_label: s
 
 /**
  * Takes one from today's budget for `key`. False when today's `max` is used up.
- * One row write, and only when the dashboard really calls out (not on cache hits).
+ * One row write.
  */
 export async function spendBudget(env: Env, key: string, max: number, day = new Date().toISOString().slice(0, 10)): Promise<boolean> {
   const d = await db(env);

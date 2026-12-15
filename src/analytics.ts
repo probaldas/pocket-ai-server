@@ -1,21 +1,15 @@
-// Dashboard metrics, fetched from the providers. The Worker never counts or
-// computes these itself: it asks Cloudflare and Google, reshapes the answer for
-// the page, and remembers it for a few minutes.
+// Dashboard metrics.
 //
-//   Cloudflare: the GraphQL Analytics API (Workers, KV, D1). Needs CF_ACCOUNT_ID
-//   and CF_API_TOKEN (an API token with only "Account Analytics: Read").
-//   Free plans keep 31 days.
+//   Cloudflare: fetched from the GraphQL Analytics API (Workers, KV, D1), reshaped
+//   for the page and remembered for a few minutes. Needs CF_ACCOUNT_ID and
+//   CF_API_TOKEN (an API token with only "Account Analytics: Read"), read-only and
+//   kept on the Worker, like an App Store Connect key with only "Sales and Reports".
+//   Free plans keep 31 days, and the numbers are Cloudflare's sampled estimates.
 //
-//   Gemini: Google Cloud Monitoring for the Google Cloud project behind the
-//   Gemini key. Needs GCP_SERVICE_ACCOUNT, the JSON key of a service account
-//   with only "Monitoring Viewer". Google keeps about 6 weeks.
-//
-// Both credentials are read-only, live only on the Worker as secrets, and never
-// reach the browser. Think of them like an App Store Connect API key with the
-// "Sales and Reports" role: it can read numbers and change nothing.
+//   Gemini: the Worker's own counters (see geminiEstimates below).
 
 import type { Env } from "./env.ts";
-import { spendBudget } from "./history.ts";
+import { getUsageHistory } from "./store.ts";
 
 /** Free plan limits, shown next to the numbers. From Cloudflare's docs (Dec 2026). */
 export const CF_FREE = {
@@ -32,12 +26,7 @@ export const CF_FREE = {
 };
 
 const CACHE_MS = 5 * 60_000;
-/**
- * Fresh reads from Google per day, across all browsers. Each is about 4 API calls
- * returning ~10–30 time series; 200 a day stays far inside Google's free million a
- * month, so a reload loop can never reach a bill. Cloudflare's API is free, no cap needed.
- */
-export const GOOGLE_READS_PER_DAY = 200;
+
 const DAY = 86_400_000;
 
 // A per-isolate memo: free, needs no KV writes, and good enough for a page
@@ -51,13 +40,12 @@ async function cached<T>(key: string, fresh: boolean, load: () => Promise<T>): P
   return value;
 }
 /** Only for tests. */
-export function _resetAnalyticsCache() { memo.clear(); googleToken = null; }
+export function _resetAnalyticsCache() { memo.clear(); }
 
 const clip = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").slice(0, 240);
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export const cloudflareConfigured = (env: Env) => !!(env.CF_API_TOKEN && env.CF_ACCOUNT_ID);
-export const geminiConfigured = (env: Env) => !!env.GCP_SERVICE_ACCOUNT;
 
 // ---------------- Cloudflare ----------------
 
@@ -156,122 +144,30 @@ export async function cloudflareMetrics(env: Env, days: number, fresh = false) {
   });
 }
 
-// ---------------- Gemini (Google Cloud Monitoring) ----------------
+// ---------------- Gemini (the Worker's own estimates) ----------------
+//
+// Google only serves Gemini usage (Cloud Monitoring) to projects with billing, and
+// billing moves a key to the paid tier. So for Gemini the dashboard shows what this
+// Worker counted: the same counters /v1/status has always kept, plus the last 30
+// days, which ride in the same KV record (no extra writes). They're estimates:
+// Google's own limits and counts can differ, for example if the key is used elsewhere.
 
-interface ServiceAccount { client_email: string; private_key: string; project_id: string; token_uri?: string }
-
-function serviceAccount(env: Env): ServiceAccount {
-  let sa: any;
-  try { sa = JSON.parse(env.GCP_SERVICE_ACCOUNT ?? ""); } catch { throw new Error("GCP_SERVICE_ACCOUNT isn't valid JSON. Paste the whole key file."); }
-  if (!sa?.client_email || !sa?.private_key) throw new Error("GCP_SERVICE_ACCOUNT is missing client_email or private_key.");
-  return { ...sa, project_id: env.GCP_PROJECT_ID || sa.project_id };
-}
-
-const b64url = (bytes: ArrayBuffer | Uint8Array) => {
-  let s = "";
-  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-const b64urlText = (t: string) => b64url(new TextEncoder().encode(t));
-
-let googleToken: { token: string; exp: number; email: string } | null = null;
-
-/** A one-hour OAuth token for the service account (a signed JWT swapped at Google), kept in memory. */
-async function accessToken(sa: ServiceAccount): Promise<string> {
-  if (googleToken && googleToken.email === sa.client_email && Date.now() < googleToken.exp - 60_000) return googleToken.token;
-  const pem = sa.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
-  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const now = Math.floor(Date.now() / 1000);
-  const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
-  const unsigned = b64urlText(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64urlText(JSON.stringify({
-    iss: sa.client_email, scope: "https://www.googleapis.com/auth/monitoring.read", aud: tokenUri, iat: now, exp: now + 3600,
-  }));
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
-  const r = await fetch(tokenUri, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: unsigned + "." + b64url(sig) }),
-  });
-  const j: any = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new Error(clip(j.error_description || j.error || `Google sign-in answered ${r.status}.`));
-  googleToken = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, email: sa.client_email };
-  return googleToken.token;
-}
-
-const SERVICE = "generativelanguage.googleapis.com";
-
-async function timeSeries(token: string, project: string, params: Record<string, string | string[]>): Promise<any[]> {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) for (const x of Array.isArray(v) ? v : [v]) q.append(k, x);
-  const r = await fetch(`https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(project)}/timeSeries?${q}`, {
-    headers: { authorization: `Bearer ${token}` },
-  });
-  const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(clip(j.error?.message ?? `Google Cloud Monitoring answered ${r.status}.`));
-  return j.timeSeries ?? [];
-}
-
-const pointValue = (p: any) => Number(p?.value?.int64Value ?? p?.value?.doubleValue ?? 0);
-
-/** Midnight Pacific, when Gemini's daily free quota resets. */
-export function pacificMidnight(now = new Date()): Date {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" })
-    .formatToParts(now).reduce<Record<string, number>>((a, p) => (p.type !== "literal" && (a[p.type] = Number(p.value)), a), {});
-  return new Date(now.getTime() - ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 - now.getMilliseconds());
-}
-
-export async function geminiMetrics(env: Env, days: number, fresh = false) {
-  if (!geminiConfigured(env)) return { configured: false as const };
-  return cached(`gm:${days}`, fresh, async () => {
-    if (!(await spendBudget(env, "google-metrics", GOOGLE_READS_PER_DAY))) {
-      return { configured: true as const, error: `Gemini numbers were refreshed ${GOOGLE_READS_PER_DAY} times today, the daily cap that keeps Google's metrics API free. They come back tomorrow (UTC).` };
-    }
-    let sa: ServiceAccount, token: string;
-    try {
-      sa = serviceAccount(env);
-      token = await accessToken(sa);
-    } catch (e) {
-      return { configured: true as const, error: clip((e as Error).message) };
-    }
-    const now = new Date();
-    const end = now.toISOString();
-    const midnight = pacificMidnight(now);
-    const sinceToday = Math.max(60, Math.floor((now.getTime() - midnight.getTime()) / 1000));
-
-    const [requests, limits, usage] = await Promise.all([
-      // Requests per day, by result (2xx, 4xx, 5xx), summed by Google.
-      part(async () => (await timeSeries(token, sa.project_id, {
-        filter: `metric.type="serviceruntime.googleapis.com/api/request_count" AND resource.type="consumed_api" AND resource.label.service="${SERVICE}"`,
-        "interval.startTime": new Date(now.getTime() - days * DAY).toISOString(), "interval.endTime": end,
-        "aggregation.alignmentPeriod": "86400s", "aggregation.perSeriesAligner": "ALIGN_SUM",
-        "aggregation.crossSeriesReducer": "REDUCE_SUM",
-        "aggregation.groupByFields": "metric.label.response_code_class",
-      })).map((s) => ({
-        result: s.metric?.labels?.response_code_class ?? "",
-        points: (s.points ?? []).map((p: any) => ({ end: p.interval?.endTime, value: pointValue(p) })).reverse(),
-      }))),
-      // The project's quota limits, as Google sets them (free tier included).
-      part(async () => (await timeSeries(token, sa.project_id, {
-        filter: `metric.type="serviceruntime.googleapis.com/quota/limit" AND resource.type="consumer_quota" AND resource.label.service="${SERVICE}"`,
-        "interval.startTime": new Date(now.getTime() - DAY).toISOString(), "interval.endTime": end,
-        "aggregation.alignmentPeriod": "86400s", "aggregation.perSeriesAligner": "ALIGN_MAX",
-      })).map((s) => ({ ...labelsOf(s), value: pointValue(s.points?.[0]) }))),
-      // Quota used since midnight Pacific.
-      part(async () => (await timeSeries(token, sa.project_id, {
-        filter: `metric.type="serviceruntime.googleapis.com/quota/rate/net_usage" AND resource.type="consumer_quota" AND resource.label.service="${SERVICE}"`,
-        "interval.startTime": midnight.toISOString(), "interval.endTime": end,
-        "aggregation.alignmentPeriod": `${sinceToday}s`, "aggregation.perSeriesAligner": "ALIGN_SUM",
-      })).map((s) => ({ ...labelsOf(s), value: pointValue(s.points?.[0]) }))),
-    ]);
-    return { configured: true as const, project: sa.project_id, days, quota_day_start: midnight.toISOString(), requests, limits, usage };
-  });
-}
-
-/** quota_metric, limit_name and any other labels (Google adds e.g. `model` for per-model limits). */
-function labelsOf(s: any): { quota_metric: string; limit_name: string; labels: Record<string, string> } {
-  const { quota_metric = "", ...rest } = { ...(s.resource?.labels ?? {}), ...(s.metric?.labels ?? {}) } as Record<string, string>;
-  delete rest.service; delete rest.project_id; delete rest.location;
-  const { limit_name = "", ...labels } = rest;
-  return { quota_metric, limit_name, labels };
+export async function geminiEstimates(env: Env, days: number) {
+  const hist = await getUsageHistory(env);
+  const byDay = new Map(hist.map((h) => [h.day, h.usage]));
+  const today = hist[hist.length - 1].day;
+  const daily = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.parse(today + "T12:00:00Z") - i * DAY).toISOString().slice(0, 10);
+    const u = byDay.get(d) ?? {};
+    daily.push({ date: d, lite: u.lite ?? 0, flash: u.flash ?? 0, tts: u.tts ?? 0, backup: u.backup ?? 0 });
+  }
+  return {
+    source: "worker" as const, days, today,
+    tracked_since: hist[0].day,
+    models: { lite: env.MODEL_LITE, flash: env.MODEL_FLASH, tts: env.MODEL_TTS },
+    limits: { lite: Number(env.LIMIT_LITE), flash: Number(env.LIMIT_FLASH), tts: Number(env.LIMIT_TTS) },
+    backup_on: env.FALLBACK !== "off" && !!env.AI,
+    daily,
+  };
 }

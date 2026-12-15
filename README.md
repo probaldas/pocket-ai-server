@@ -185,19 +185,24 @@ Every Transcribe result and Live chat is saved as **text**, never audio, in your
 
 Your Worker's home page, for you only (see [A browser](#a-browser) to sign in):
 
-- **Health**: whether the Gemini key is saved, the backup is on and the history database is connected.
+- **Health**: whether the Gemini key is saved, the backup is on, the history database is connected
+  and Cloudflare analytics are set up.
 - **Cloudflare free plan**: today's Worker requests, KV reads and writes and D1 rows against the free
-  limits, daily charts for the last 7 or 30 days, KV and D1 storage, CPU time, and requests per Worker.
-- **Gemini free tier**: requests per day (succeeded or failed) and Google's own daily quota per model,
-  with what's used since midnight Pacific.
-- **Devices**: every paired watch and every signed-in app and browser. Rename, unpair or revoke them.
-  It warns you before you remove the last watch or Memo that could sign you back in.
+  limits, daily charts for the last 7 or 30 days, KV and D1 storage, CPU time, and requests per
+  Worker. Fetched from Cloudflare's analytics, which are sampled estimates, so at low traffic counts
+  round to tens.
+- **Gemini free tier**: requests per day by model and today's use against the limits in your config
+  (`LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS`), plus how often the backup answered. These are
+  **estimates counted by your Worker**, kept for 30 days inside the record it already writes once per
+  AI request, so they cost nothing extra. Google's own numbers can differ (for example, if you use the
+  same key elsewhere); AI Studio has the exact ones. Google only offers usage data through an API to
+  projects with billing, and turning billing on moves a key to the paid tier, so the Worker doesn't
+  use it.
+- **Devices**: watches, apps and browsers, in three lists. Rename, unpair or revoke them. If removing
+  one would leave no watch or Memo that can sign you in, it warns you first.
 
-The numbers are **fetched from Cloudflare and Google**, not counted by the Worker. Each source needs
-one read-only credential, saved as a Worker secret. Until you add it, its section shows these steps.
-Both are free.
-
-**Cloudflare** (like a read-only App Store Connect key for your account's analytics):
+**Cloudflare analytics setup** (a read-only token, like an App Store Connect key with only "Sales and
+Reports"). Until you add it, the section shows these steps.
 
 1. In the Cloudflare dashboard, open **Manage account › Account API tokens › Create Token**, then
    **Custom token › Get started**. Set **Permissions** to **Account · Account Analytics · Read** and
@@ -206,24 +211,10 @@ Both are free.
 3. `npx wrangler secret put CF_ACCOUNT_ID` and paste your account ID: the long hex string in the
    dashboard's address, right after `dash.cloudflare.com/`.
 
-**Gemini** (Google Cloud Monitoring, for the Google Cloud project your Gemini key belongs to):
-
-1. In **aistudio.google.com › API keys**, note the project your key is in.
-2. In **console.cloud.google.com**, in that project, open **IAM & Admin › Service accounts ›
-   Create service account**. Give it only the **Monitoring Viewer** role. Then **Keys › Add key ›
-   Create new key › JSON**.
-3. If asked, enable the **Cloud Monitoring API** for the project.
-4. `npx wrangler secret put GCP_SERVICE_ACCOUNT < key.json`, then delete `key.json`.
-
 **Costs.** None. The Cloudflare free plan never bills: at a limit, requests fail until the next day.
 Cloudflare's analytics API is free (300 queries per 5 minutes; a dashboard load uses about 7, cached
-for 5 minutes). Google's monitoring API is free for the first million data points a month; a
-dashboard load reads a few dozen, and the Worker stops at 200 fresh reads a day, so it stays far
-below that. Opening the dashboard writes nothing to KV.
-
-Analytics keep about 31 days (Cloudflare free plan) and 6 weeks (Google), so the charts go back 30
-days at most. Free-plan accounts don't get every Cloudflare dataset; a section the plan doesn't
-include says so.
+for 5 minutes). Opening the dashboard writes nothing to KV. Analytics keep about 31 days on the free
+plan, so charts go back 30 days at most. A dataset your plan doesn't include says so.
 
 ## Configuration
 
@@ -237,7 +228,7 @@ need an update.
 | `MODEL_FLASH` | `gemini-3.8-flash` | The better model (`?model=flash`). |
 | `MODEL_TTS` | `gemini-3.8-flash-lite-tts` | Text to speech. |
 | `TTS_VOICE` | `Kore` | The default Gemini voice. |
-| `LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS` | `500`, `20`, `15` | Rough free daily limits. They only drive the usage meter; Google enforces the real ones. |
+| `LIMIT_LITE`, `LIMIT_FLASH`, `LIMIT_TTS` | `500`, `20`, `15` | Rough free daily limits. They only drive the usage meters (watch and dashboard); Google enforces the real ones. |
 | `FALLBACK` | `on` | Use Workers AI when Gemini is unavailable. `on` or `off`. |
 | `FALLBACK_STT`, `FALLBACK_LLM`, `FALLBACK_TTS`, `FALLBACK_VOICE` | Whisper large v3 turbo, Llama 3.1 8B, Aura 2, `luna` | The backup models. |
 
@@ -250,8 +241,6 @@ Secrets (set with `npx wrangler secret put <NAME>`, never in a file):
 | --- | --- |
 | `GEMINI_API_KEY` | Optional. Sets the key here instead of on a setup page. |
 | `CF_API_TOKEN`, `CF_ACCOUNT_ID` | Optional. The dashboard's Cloudflare numbers (read-only "Account Analytics: Read" token). |
-| `GCP_SERVICE_ACCOUNT` | Optional. The dashboard's Gemini numbers: a service account JSON key with only "Monitoring Viewer". |
-| `GCP_PROJECT_ID` | Optional. Read this Google Cloud project instead of the service account's own. |
 
 ### Your own settings without touching `wrangler.toml`
 
@@ -279,8 +268,8 @@ npm run dev:local
   15 minutes, and 30 an hour overall. Addresses are stored hashed.
 - **The dashboard** opens only for a browser approved by a watch, by Memo (with a number check), or
   with the Gemini key. Watch codes and Memo requests are stored as hashes, work once and last 5
-  minutes. Wrong codes count toward the same limit as wrong keys. The analytics credentials are
-  read-only, stay on the Worker and are never sent to the browser.
+  minutes. Wrong codes count toward the same limit as wrong keys. The Cloudflare analytics token is
+  read-only, stays on the Worker and is never sent to the browser.
 - **Browser sessions** use a `__Host-` cookie that is `HttpOnly`, `Secure` and `SameSite=Strict`.
   The one-time sign-in code is used up by the page's own POST, not by opening the link, so link
   previews can't burn it.
@@ -380,7 +369,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/setup-page.ts`, `src/history-page.ts` | HTML for the setup and history pages. |
 | `src/dashboard-api.ts`, `src/dashboard-page.ts` | The dashboard at `/` and its API. |
 | `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
-| `src/analytics.ts` | Fetches the dashboard's numbers from Cloudflare and Google. |
+| `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
 | `src/qr.ts` | QR codes as SVG (uqr). |
 | `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
 | `test/` | `npm test`. |

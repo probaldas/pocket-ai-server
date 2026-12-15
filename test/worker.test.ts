@@ -801,17 +801,14 @@ test("live prompt uses ASSISTANT_NAME, with a default", async () => {
 
 // ---------- dashboard ----------
 
-import { generateKeyPairSync } from "node:crypto";
-import { _resetAnalyticsCache, GOOGLE_READS_PER_DAY } from "../src/analytics.ts";
-import { spendBudget } from "../src/history.ts";
+import { _resetAnalyticsCache } from "../src/analytics.ts";
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 const DESK = { origin: ORIGIN, "user-agent": MAC };
 
-// Fake Cloudflare GraphQL and Google (OAuth + Cloud Monitoring).
+// Fake Cloudflare GraphQL Analytics API.
 let cfCalls: { auth: string; query: string; variables: any }[] = [];
 let cfDisabled = new Set<string>();
-let googleCalls: string[] = [];
 const prevFetch = globalThis.fetch;
 globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input);
@@ -836,31 +833,10 @@ globalThis.fetch = (async (input: any, init?: any) => {
       : [{ dimensions: { date: "2026-12-13", databaseId: "db1" }, max: { databaseSizeBytes: 3_400_000 } }];
     return Response.json({ data: { viewer: { accounts: [{ rows }] } } });
   }
-  if (url === "https://oauth2.googleapis.com/token") {
-    googleCalls.push("token");
-    const assertion = new URLSearchParams(init.body).get("assertion")!;
-    const claims = JSON.parse(Buffer.from(assertion.split(".")[1], "base64url").toString());
-    assert.equal(claims.scope, "https://www.googleapis.com/auth/monitoring.read");
-    return Response.json({ access_token: "ya29.fake", expires_in: 3600 });
-  }
-  if (url.startsWith("https://monitoring.googleapis.com/v3/projects/")) {
-    googleCalls.push(decodeURIComponent(url));
-    assert.equal(init.headers.authorization, "Bearer ya29.fake");
-    const metric = /metric\.type="([^"]+)"/.exec(decodeURIComponent(url))![1];
-    const point = (v: number, end = "2026-12-13T04:00:00Z") => ({ interval: { endTime: end }, value: { int64Value: String(v) } });
-    const model = { quota_metric: "generativelanguage.googleapis.com/generate_content_free_tier_requests" };
-    if (metric.endsWith("request_count")) return Response.json({ timeSeries: [
-      { metric: { labels: { response_code_class: "2xx" } }, resource: { labels: {} }, points: [point(90), point(80, "2026-12-12T04:00:00Z")] },
-      { metric: { labels: { response_code_class: "4xx" } }, resource: { labels: {} }, points: [point(3)] }] });
-    if (metric.endsWith("quota/limit")) return Response.json({ timeSeries: [
-      { metric: { labels: { limit_name: "GenerateRequestsPerDayPerProjectPerModel-FreeTier", model: "gemini-lite" } }, resource: { labels: { ...model, service: "x", project_id: "p" } }, points: [point(1000)] }] });
-    if (metric.endsWith("net_usage")) return Response.json({ timeSeries: [
-      { metric: { labels: { model: "gemini-lite" } }, resource: { labels: { ...model } }, points: [point(138)] }] });
-  }
   return prevFetch(input, init);
 }) as typeof fetch;
 
-beforeEach(() => { _resetAnalyticsCache(); cfCalls = []; cfDisabled = new Set(); googleCalls = []; });
+beforeEach(() => { _resetAnalyticsCache(); cfCalls = []; cfDisabled = new Set(); });
 
 /** Watch shows a code; a computer types it. Returns the browser's cookie header. */
 async function dashboardViaWatch(token: string): Promise<string> {
@@ -898,7 +874,7 @@ test("dashboard: the watch's code signs a browser in once, and the watch sees it
   const o = await j(await call("GET", "/dashboard/api/overview", { cookie }));
   assert.equal(o.worker, "pocket-ai-server");
   assert.equal(o.key.saved, true);
-  assert.deepEqual(o.analytics, { cloudflare: false, gemini: false });
+  assert.deepEqual(o.analytics, { cloudflare: false });
   assert.equal(o.me.label, "Mac · Chrome");
   // another watch's code from another watch can't be checked by this one
   const other = await pairNewWatch();
@@ -1012,11 +988,10 @@ test("dashboard: devices list, rename, unpair and revoke", async () => {
   assert.equal((await call("GET", "/dashboard/api/overview", { cookie })).status, 401);
 });
 
-test("dashboard: without analytics secrets, metrics say not configured and nothing is called", async () => {
+test("dashboard: without the Cloudflare secrets, its metrics say not configured and nothing is called", async () => {
   const cookie = await dashboardViaWatch(await pairNewWatch());
   assert.deepEqual(await j(await call("GET", "/dashboard/api/metrics/cloudflare", { cookie })), { configured: false });
-  assert.deepEqual(await j(await call("GET", "/dashboard/api/metrics/gemini", { cookie })), { configured: false });
-  assert.equal(cfCalls.length + googleCalls.length, 0);
+  assert.equal(cfCalls.length, 0);
 });
 
 test("dashboard: Cloudflare numbers are fetched, reshaped, cached, and the token never leaves", async () => {
@@ -1055,32 +1030,33 @@ test("dashboard: Cloudflare datasets the plan lacks are skipped, and API errors 
   assert.equal(bad.workers.error, "Authentication error");
 });
 
-test("dashboard: Gemini numbers come from Google Cloud Monitoring with a service account", async () => {
-  const cookie = await dashboardViaWatch(await pairNewWatch());
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  env.GCP_SERVICE_ACCOUNT = JSON.stringify({ client_email: "reader@proj-1.iam.gserviceaccount.com", project_id: "proj-1", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
-  const text = await (await call("GET", "/dashboard/api/metrics/gemini", { cookie })).text();
-  assert.ok(!text.includes("PRIVATE KEY") && !text.includes("ya29"), "no secrets in the answer");
-  const m = JSON.parse(text);
-  assert.equal(m.project, "proj-1");
-  assert.deepEqual(m.requests.map((s: any) => [s.result, s.points.map((p: any) => p.value)]), [["2xx", [80, 90]], ["4xx", [3]]]);
-  assert.deepEqual(m.limits, [{ quota_metric: "generativelanguage.googleapis.com/generate_content_free_tier_requests", limit_name: "GenerateRequestsPerDayPerProjectPerModel-FreeTier", labels: { model: "gemini-lite" }, value: 1000 }]);
-  assert.equal(m.usage[0].value, 138);
-  assert.ok(googleCalls.some((u) => u.includes("projects/proj-1/timeSeries") && u.includes('resource.label.service="generativelanguage.googleapis.com"')));
-  // a bad key file is reported, not thrown
-  _resetAnalyticsCache();
-  env.GCP_SERVICE_ACCOUNT = "{nope";
-  assert.match((await j(await call("GET", "/dashboard/api/metrics/gemini", { cookie }))).error, /isn't valid JSON/);
-});
-
-test("dashboard: Google reads stop at the daily cap", async () => {
-  const cookie = await dashboardViaWatch(await pairNewWatch());
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  env.GCP_SERVICE_ACCOUNT = JSON.stringify({ client_email: "r@p.iam.gserviceaccount.com", project_id: "p", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
-  for (let i = 0; i < GOOGLE_READS_PER_DAY; i++) await spendBudget(env, "google-metrics", GOOGLE_READS_PER_DAY);
-  const m = await j(await call("GET", "/dashboard/api/metrics/gemini?fresh=1", { cookie }));
-  assert.match(m.error, /daily cap/);
-  assert.equal(googleCalls.length, 0);
-  // a new day starts again
-  assert.equal(await spendBudget(env, "google-metrics", 1, "2099-01-01"), true);
+test("dashboard: Gemini estimates come from the Worker's own counters, kept for 30 days in the same KV record", async () => {
+  const token = await pairNewWatch();
+  const cookie = await dashboardViaWatch(token);
+  await transcribeOnce(token);
+  await liveOnce(token);
+  await call("POST", "/v1/transcribe?model=flash", { body: wav(), type: "audio/wav", token });
+  const m = await j(await call("GET", "/dashboard/api/metrics/gemini?days=7", { cookie }));
+  assert.equal(m.source, "worker");
+  assert.equal(m.daily.length, 7);
+  assert.deepEqual(m.daily[6], { date: m.today, lite: 2, flash: 1, tts: 0, backup: 0 });
+  assert.deepEqual(m.limits, { lite: 500, flash: 20, tts: 15 });
+  // a new day: yesterday moves into `past` on the next write, without an extra write
+  const state = JSON.parse(await env.KV.get("state"));
+  state.day = "2026-12-01";
+  await env.KV.put("state", JSON.stringify(state));
+  const writes = env.KV.m.size;
+  await transcribeOnce(token);
+  assert.equal(env.KV.m.size, writes);
+  const after = JSON.parse(await env.KV.get("state"));
+  assert.deepEqual(after.past, [{ day: "2026-12-01", usage: { lite: 2, flash: 1 } }]);
+  const m30 = await j(await call("GET", "/dashboard/api/metrics/gemini?days=30", { cookie }));
+  assert.equal(m30.tracked_since, "2026-12-01");
+  assert.equal(m30.daily.at(-1).lite, 1);
+  // at most 30 earlier days are kept
+  after.past = Array.from({ length: 40 }, (_, i) => ({ day: `2025-01-${String(i + 1).padStart(2, "0")}`, usage: { lite: 1 } }));
+  after.day = "2026-12-02";
+  await env.KV.put("state", JSON.stringify(after));
+  await transcribeOnce(token);
+  assert.equal(JSON.parse(await env.KV.get("state")).past.length, 30);
 });

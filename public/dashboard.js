@@ -95,7 +95,8 @@ function columnChart(el, rows, opts) {
     const L = 46, R = 8, T = opts.ref ? 22 : 10, B = 26;
     const pw = W - L - R, ph = H - T - B;
     const totals = rows.map((r) => opts.series.reduce((a, s) => a + (+r[s.key] || 0), 0));
-    const max = niceMax(Math.max(...totals, opts.ref ? opts.ref.value : 0, 1));
+    const raw = Math.max(...totals, opts.ref ? opts.ref.value : 0, 1);
+    const max = raw <= 20 ? Math.ceil(raw / 4) * 4 : niceMax(raw); // small counts keep whole-number ticks
     const y = (v) => T + ph - (v / max) * ph;
     const band = pw / Math.max(rows.length, 1);
     const bw = Math.max(3, Math.min(24, band * 0.62));
@@ -254,7 +255,7 @@ async function dashboard() {
   app.innerHTML = `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="who" id="who"></span><button class="btn sm" id="signout">Sign out</button></nav>
 <div id="hero"><p class="muted">Loading…</p></div>
 <section id="cf"></section><section id="gm"></section><section id="devs"></section>
-<p class="foot">Numbers come straight from Cloudflare and Google. This Worker doesn't count anything itself.</p></div>`;
+<p class="foot">Cloudflare numbers come from Cloudflare. Gemini numbers are your Worker's own estimates.</p></div>`;
   $("#signout").onclick = async () => { try { await api("/signout", {}); } finally { location.replace("/"); } };
   try { state.overview = await api("/overview"); } catch (e) { $("#hero").innerHTML = `<div class="alert bad"><div><b>Couldn't load</b><p>${esc(e.message)}</p></div></div>`; return; }
   hero();
@@ -273,7 +274,7 @@ function hero() {
 ${tile(o.key.saved ? "" : "red", "Gemini key", o.key.saved ? "Saved" : "Missing", o.key.saved ? (o.key.source === "secret" ? "Set as a Cloudflare secret" : "Saved from the setup page") : "Open AI › Set up on a watch")}
 ${tile(o.backup.on ? "" : "off", "Backup AI", o.backup.on ? "On" : "Off", o.backup.on ? "Workers AI answers when Gemini is busy" : "Gemini only")}
 ${tile(o.history.on ? "" : "amber", "History database", o.history.on ? "Connected" : "Not set up", o.history.on ? "Notes are saved in D1" : "Add the D1 block to wrangler.toml")}
-${tile(o.analytics.cloudflare && o.analytics.gemini ? "" : "amber", "Analytics", o.analytics.cloudflare && o.analytics.gemini ? "Connected" : o.analytics.cloudflare || o.analytics.gemini ? "Partly connected" : "Not connected", [o.analytics.cloudflare ? "Cloudflare ✓" : "Cloudflare –", o.analytics.gemini ? "Gemini ✓" : "Gemini –"].join(" · "))}
+${tile(o.analytics.cloudflare ? "" : "amber", "Cloudflare analytics", o.analytics.cloudflare ? "Connected" : "Not connected", o.analytics.cloudflare ? "Read-only token saved" : "See the steps below")}
 </div>`;
 }
 
@@ -296,17 +297,13 @@ async function loadMetrics(fresh = false) {
 
 const errBox = (e) => `<div class="alert bad"><div><b>Couldn't read this</b><p>${esc(e)}</p></div></div>`;
 
-function connectCard(kind) {
-  const steps = kind === "cloudflare" ? [
+function connectCard() {
+  const steps = [
     `In the Cloudflare dashboard, open <b>Manage account › Account API tokens › Create Token › Custom token</b>. Set Permissions to <b>Account · Account Analytics · Read</b> only, then <b>Create Token</b>.`,
     `Run <code>npx wrangler secret put CF_API_TOKEN</code> and paste the token.`,
     `Run <code>npx wrangler secret put CF_ACCOUNT_ID</code> and paste your account ID: the long hex string after <b>dash.cloudflare.com/</b> in the address bar.`,
-  ] : [
-    `In <b>aistudio.google.com › API keys</b>, note the Google Cloud project your key belongs to.`,
-    `In <b>console.cloud.google.com</b>, in that project: <b>IAM › Service accounts › Create</b>, role <b>Monitoring Viewer</b>, then <b>Keys › Add key › JSON</b>.`,
-    `Run <code>npx wrangler secret put GCP_SERVICE_ACCOUNT &lt; key.json</code>, then delete the file.`,
   ];
-  return `<div class="card"><header><div><h3>Connect ${kind === "cloudflare" ? "Cloudflare analytics" : "Gemini usage"}</h3><div class="muted">Read-only, free, stays on your Worker. Reload this page when done.</div></div><span class="badge">Not connected</span></header>
+  return `<div class="card"><header><div><h3>Connect Cloudflare analytics</h3><div class="muted">Read-only, free, stays on your Worker. Reload this page when done.</div></div><span class="badge">Not connected</span></header>
 <ol class="steps">${steps.map((s) => `<li><span>${s}</span></li>`).join("")}</ol></div>`;
 }
 
@@ -314,7 +311,7 @@ function drawCloudflare(m) {
   const root = $("#cf");
   const head = (sub) => `<div class="sechead"><div><h2>Cloudflare <span class="serif">free plan</span></h2><p class="muted">${sub}</p></div>${m.configured ? `<div style="display:flex;gap:10px;align-items:center">${rangeSeg()}<button class="btn sm" id="refresh">Refresh</button></div>` : ""}</div>`;
   if (m.error) { root.innerHTML = head("") + errBox(m.error); return; }
-  if (!m.configured) { root.innerHTML = head("Requests, storage and database use for your whole Cloudflare account.") + connectCard("cloudflare"); return; }
+  if (!m.configured) { root.innerHTML = head("Requests, storage and database use for your whole Cloudflare account.") + connectCard(); return; }
   const L = m.limits;
   const today = (rows, key) => (rows && rows.length && rows[rows.length - 1].date === m.until ? rows[rows.length - 1][key] ?? 0 : 0);
   const w = m.workers, kv = m.kv, d1 = m.d1;
@@ -332,7 +329,7 @@ ${kv.error ? errBox(kv.error) : kv.storage.map((s) => meter(`KV namespace ${s.na
 <div style="height:14px"></div>
 ${d1.error ? errBox(d1.error) : d1.storage.map((s) => meter(`D1 database ${s.database.slice(0, 8)}…`, s.bytes, L.d1_bytes_per_db, bytes)).join("<div style='height:14px'></div>") || `<p class="muted">No D1 data yet.</p>`}
 ${cpu != null ? `<div style="height:18px"></div><div class="meter"><div class="lbl">CPU per request today, slowest 1%</div><div class="row"><b>${(cpu / 1000).toFixed(1)} ms</b><span>of 10 ms</span></div><div class="bar ${cpu > 9000 ? "crit" : cpu > 7000 ? "warn" : ""}"><i style="width:${Math.min(100, cpu / 100)}%"></i></div></div>` : ""}</div>`;
-  root.innerHTML = head(`Whole account · ${esc(shortDate(m.since))} – ${esc(shortDate(m.until))} · fetched ${ago(m.fetched)}`) +
+  root.innerHTML = head(`Whole account · ${esc(shortDate(m.since))} – ${esc(shortDate(m.until))} · Cloudflare's sampled estimates, so small counts round to tens · fetched ${ago(m.fetched)}`) +
     `<div class="grid g4">${meters}</div><div style="height:16px"></div>
 <div class="grid g2">${parts.map((p) => p.html).join("")}${storage}</div>
 ${w.error ? errBox("Workers: " + w.error) : `<div style="height:16px"></div><div class="card"><header><h3>By Worker</h3><span class="muted">last ${m.days} days</span></header><div class="scroll"><table><thead><tr><th>Worker</th><th class="num">Requests</th><th class="num">Errors</th></tr></thead><tbody>
@@ -342,34 +339,21 @@ ${w.scripts.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${num(s.reque
   $("#refresh", root).onclick = () => loadMetrics(true);
 }
 
-function quotaName(q) {
-  const n = q.limit_name.replace(/-?FreeTier/i, "").replace(/PerProject|PerModel|PerUser/g, "")
-    .replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^Generate Content /i, "").trim();
-  return n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
-}
-
 function drawGemini(m) {
   const root = $("#gm");
-  const head = (sub) => `<div class="sechead"><div><h2>Gemini <span class="serif">free tier</span></h2><p class="muted">${sub}</p></div></div>`;
-  if (m.error && !m.configured) { root.innerHTML = head("") + errBox(m.error); return; }
-  if (!m.configured) { root.innerHTML = head("Requests and quota for the Google Cloud project behind your Gemini key.") + connectCard("gemini"); return; }
-  if (m.error) { root.innerHTML = head("") + errBox(m.error); return; }
-  // Google groups by result class; turn its series into one row per day for the chart.
-  const days = new Map();
-  if (!m.requests.error) for (const s of m.requests) for (const p of s.points) {
-    const d = p.end.slice(0, 10); const row = days.get(d) ?? { date: d, ok: 0, fail: 0 };
-    row[s.result === "2xx" ? "ok" : "fail"] = p.value; days.set(d, row);
-  }
-  const rows = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
-  const series = [{ key: "ok", label: "Succeeded", color: "var(--s1)" }, { key: "fail", label: "Failed or over quota", color: "var(--crit)" }];
-  const chart = m.requests.error ? null : chartCard("c-gm", "Gemini requests", "Per day, as Google counted them", rows, series);
-  const match = (l) => (m.usage.error ? null : m.usage.find((u) => u.quota_metric === l.quota_metric && JSON.stringify(u.labels) === JSON.stringify(l.labels)));
-  const limits = m.limits.error ? [] : m.limits.filter((l) => /day/i.test(l.limit_name)).sort((a, b) => (a.labels.model || "").localeCompare(b.labels.model || ""));
-  const quota = m.limits.error ? errBox(m.limits.error) : !limits.length ? `<p class="muted">Google hasn't reported daily limits for this project yet.</p>` :
-    limits.map((l) => { const u = match(l); return meter(`${l.labels.model ? l.labels.model + " · " : ""}${quotaName(l)}`, u ? u.value : 0, l.value < 0 ? Infinity : l.value); }).join("<div style='height:14px'></div>");
-  root.innerHTML = head(`Project ${esc(m.project)} · quota day started ${esc(new Date(m.quota_day_start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))} your time · fetched ${ago(m.fetched)}`) +
-    `<div class="grid g2">${chart ? chart.html : errBox(m.requests.error)}<div class="card"><header><h3>Daily quota</h3><span class="muted">Google's limits, used since midnight Pacific</span></header>${quota}</div></div>`;
-  chart?.mount();
+  const head = `<div class="sechead"><div><h2>Gemini <span class="serif">free tier</span></h2><p class="muted">Estimates counted by your Worker${m.tracked_since ? ` since ${esc(shortDate(m.tracked_since))}` : ""}, by day in Pacific time, when Google's quota resets. Google's own limits and counts can differ; <a href="https://aistudio.google.com/" rel="noreferrer">AI Studio</a> has the exact numbers.</p></div></div>`;
+  if (m.error) { root.innerHTML = head + errBox(m.error); return; }
+  const t = m.daily[m.daily.length - 1] || {};
+  const series = [{ key: "lite", label: "Flash-Lite", color: "var(--s1)" }, { key: "flash", label: "Flash", color: "var(--s2)" }, { key: "tts", label: "Speech", color: "var(--s3)" }];
+  const chart = chartCard("c-gm", "Gemini requests", "Per day, by model", m.daily, series);
+  const quota = [
+    meter(`Flash-Lite · ${m.models.lite}`, t.lite, m.limits.lite),
+    meter(`Flash · ${m.models.flash}`, t.flash, m.limits.flash),
+    meter(`Speech · ${m.models.tts}`, t.tts, m.limits.tts),
+  ].join("<div style='height:14px'></div>");
+  const backup = m.backup_on ? `<div style="height:18px"></div><div class="meter"><div class="lbl">Answered by the Workers AI backup today</div><div class="row"><b>${num(t.backup)}</b><span>when Gemini was busy or out of quota</span></div></div>` : "";
+  root.innerHTML = head + `<div class="grid g2">${chart.html}<div class="card"><header><h3>Today</h3><span class="muted">against the limits in your config</span></header>${quota}${backup}</div></div>`;
+  chart.mount();
 }
 
 // ---------------- devices ----------------
@@ -384,22 +368,24 @@ const waysIn = (d, minus = {}) => d.watches.filter((w) => w.id !== minus.watch).
 
 function drawDevices() {
   const d = state.devices;
-  const none = waysIn(d) === 0;
   const fmt = (iso) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-  $("#devs").innerHTML = `<div class="sechead"><div><h2>Devices</h2><p class="muted">Everything that can reach your Worker. Revoking works instantly.</p></div></div>
-${none ? `<div class="alert warn" style="margin-bottom:16px"><div><b>No watch or Memo can sign you in</b><p>If this browser signs out, only your Gemini key gets you back in. Pair a watch or sign in to Memo to fix this.</p></div></div>` : ""}
-<div class="grid g2"><div class="card"><header><h3>Watches</h3><span class="badge">${d.watches.length} paired</span></header>
-${d.watches.map((w) => `<div class="dev"><span class="ibox">${IC.watch}</span><div class="t"><b>${esc(w.label)}</b><span>Paired ${esc(fmt(w.created))}</span></div>
-<div class="acts"><button class="btn sm" data-rename="${esc(w.id)}">Rename</button><button class="btn sm danger" data-unpair="${esc(w.id)}">Unpair</button></div></div>`).join("") || `<p class="muted">No watches paired. On a watch, open AI › Set up.</p>`}</div>
-<div class="card"><header><h3>Signed-in apps and browsers</h3><span class="badge">${d.sessions.length}</span></header>
-${d.sessions.map((s) => `<div class="dev"><span class="ibox">${s.app ? IC.phone : IC.laptop}</span><div class="t"><b>${esc(s.label)}${s.self ? ` <span class="badge ok">This browser</span>` : ""}</b>
+  const apps = d.sessions.filter((s) => s.app), browsers = d.sessions.filter((s) => !s.app);
+  const session = (s) => `<div class="dev"><span class="ibox">${s.app ? IC.phone : IC.laptop}</span><div class="t"><b>${esc(s.label)}${s.self ? ` <span class="badge ok">This browser</span>` : ""}</b>
 <span>${s.owner ? "Everything" : "History of " + esc(s.scope_label)} · last seen ${esc(ago(s.seen))}</span></div>
-<div class="acts"><button class="btn sm danger" data-out="${esc(s.id)}">${s.self ? "Sign out" : "Revoke"}</button></div></div>`).join("") || `<p class="muted">Nothing signed in.</p>`}</div></div>`;
+<div class="acts"><button class="btn sm danger" data-out="${esc(s.id)}">${s.self ? "Sign out" : "Revoke"}</button></div></div>`;
+  const card = (title, n, body, empty) => `<div class="card"><header><h3>${title}</h3><span class="badge">${n}</span></header>${body || `<p class="muted">${empty}</p>`}</div>`;
+  $("#devs").innerHTML = `<div class="sechead"><div><h2>Devices</h2><p class="muted">Everything that can reach your Worker. Revoking works instantly.</p></div></div>
+<div class="grid g3">
+${card("Watches", d.watches.length, d.watches.map((w) => `<div class="dev"><span class="ibox">${IC.watch}</span><div class="t"><b>${esc(w.label)}</b><span>Paired ${esc(fmt(w.created))}</span></div>
+<div class="acts"><button class="btn sm" data-rename="${esc(w.id)}">Rename</button><button class="btn sm danger" data-unpair="${esc(w.id)}">Unpair</button></div></div>`).join(""), "No watches paired. On a watch, open AI › Set up.")}
+${card("Apps", apps.length, apps.map(session).join(""), "No apps signed in. Sign in to Memo with your Worker's address and key.")}
+${card("Browsers", browsers.length, browsers.map(session).join(""), "No browsers signed in.")}
+</div>`;
 
   $$("[data-unpair]").forEach((b) => (b.onclick = async () => {
     const w = d.watches.find((x) => x.id === b.dataset.unpair);
     const last = waysIn(d, { watch: w.id }) === 0;
-    const text = `It stops working right away and needs AI › Set up again. Its notes stay.${last ? "<br><br><b>This is your last way to sign in besides your Gemini key.</b> Keep the key somewhere safe." : ""}`;
+    const text = `It stops working right away and needs AI › Set up again. Its notes stay.${last ? "<br><br><b>After this, no watch or Memo can sign you in: only your Gemini key.</b> Keep it somewhere safe." : ""}`;
     if (!(await ask(`Unpair ${w.label}?`, text, "Unpair"))) return;
     try { await api(`/watches/${encodeURIComponent(w.id)}/unpair`, {}); loadDevices(); } catch (e) { ask("Couldn't unpair", esc(e.message), "OK", false); }
   }));
@@ -412,8 +398,8 @@ ${d.sessions.map((s) => `<div class="dev"><span class="ibox">${s.app ? IC.phone 
   $$("[data-out]").forEach((b) => (b.onclick = async () => {
     const s = d.sessions.find((x) => x.id === b.dataset.out);
     const last = s.app && s.owner && waysIn(d, { session: s.id }) === 0;
-    const text = s.self ? "You'll need a watch, Memo or your Gemini key to sign in again."
-      : `${esc(s.label)} is signed out right away.${last ? "<br><br><b>This is your last way to sign in besides your Gemini key.</b>" : ""}`;
+    const text = s.self ? (waysIn(d) === 0 ? "No watch or Memo is signed in, so <b>only your Gemini key</b> will get you back in. Keep it somewhere safe." : "You'll need a watch, Memo or your Gemini key to sign in again.")
+      : `${esc(s.label)} is signed out right away.${last ? "<br><br><b>After this, no watch or Memo can sign you in: only your Gemini key.</b> Keep it somewhere safe." : ""}`;
     if (!(await ask(s.self ? "Sign out of this browser?" : `Revoke ${s.label}?`, text, s.self ? "Sign out" : "Revoke"))) return;
     try {
       await api(`/sessions/${encodeURIComponent(s.id)}/signout`, {});

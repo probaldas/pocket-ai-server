@@ -8,7 +8,7 @@
 // Signed in (cookie with the owner scope):
 //   GET  /dashboard/api/overview                      -> worker health, which analytics are connected
 //   GET  /dashboard/api/metrics/cloudflare?days=7|30  -> fetched from Cloudflare's GraphQL Analytics API
-//   GET  /dashboard/api/metrics/gemini?days=7|30      -> fetched from Google Cloud Monitoring
+//   GET  /dashboard/api/metrics/gemini?days=7|30      -> the Worker's own Gemini counters (estimates)
 //   GET  /dashboard/api/devices                       -> { watches, sessions }
 //   POST /dashboard/api/watches/<id>/rename { label }  POST /dashboard/api/watches/<id>/unpair
 //   POST /dashboard/api/sessions/<id>/signout         POST /dashboard/api/signout
@@ -20,7 +20,7 @@ import { HttpError, json, type Env } from "./env.ts";
 import * as h from "./history.ts";
 import * as web from "./web-auth.ts";
 import { checkOrigin, keyMatches, page } from "./history-api.ts";
-import { cloudflareConfigured, cloudflareMetrics, geminiConfigured, geminiMetrics } from "./analytics.ts";
+import { cloudflareConfigured, cloudflareMetrics, geminiEstimates } from "./analytics.ts";
 import { dashboardShell, noDatabasePage, signInShell } from "./dashboard-page.ts";
 import { getGeminiKey } from "./store.ts";
 import { listDevices, renameDevice, revokeDeviceById, sha256hex, watchLabel } from "./tokens.ts";
@@ -114,11 +114,11 @@ export async function dashboard(req: Request, env: Env, url: URL): Promise<Respo
       backup: { on: env.FALLBACK !== "off" && !!env.AI },
       history: { on: true },
       models: { lite: env.MODEL_LITE, flash: env.MODEL_FLASH, tts: env.MODEL_TTS },
-      analytics: { cloudflare: cloudflareConfigured(env), gemini: geminiConfigured(env) },
+      analytics: { cloudflare: cloudflareConfigured(env) },
     });
   }
   if (api === "/metrics/cloudflare" && m === "GET") return json(await cloudflareMetrics(env, days, fresh));
-  if (api === "/metrics/gemini" && m === "GET") return json(await geminiMetrics(env, days, fresh));
+  if (api === "/metrics/gemini" && m === "GET") return json(await geminiEstimates(env, days));
 
   if (api === "/devices" && m === "GET") {
     const [devices, sessions] = await Promise.all([listDevices(env), h.listSessions(env)]);
