@@ -199,11 +199,12 @@ Both are free.
 
 **Cloudflare** (like a read-only App Store Connect key for your account's analytics):
 
-1. In the Cloudflare dashboard, open **My Profile › API Tokens › Create Token**. Use the **Read
-   analytics** template, or a custom token with only **Account › Account Analytics › Read**.
+1. In the Cloudflare dashboard, open **Manage account › Account API tokens › Create Token**, then
+   **Custom token › Get started**. Set **Permissions** to **Account · Account Analytics · Read** and
+   nothing else. Leave the rest as is, then **Continue to summary › Create Token**.
 2. `npx wrangler secret put CF_API_TOKEN` and paste the token.
-3. `npx wrangler secret put CF_ACCOUNT_ID` and paste your account ID (**Workers & Pages ›
-   Overview**, on the right).
+3. `npx wrangler secret put CF_ACCOUNT_ID` and paste your account ID: the long hex string in the
+   dashboard's address, right after `dash.cloudflare.com/`.
 
 **Gemini** (Google Cloud Monitoring, for the Google Cloud project your Gemini key belongs to):
 

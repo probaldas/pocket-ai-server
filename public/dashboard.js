@@ -298,9 +298,9 @@ const errBox = (e) => `<div class="alert bad"><div><b>Couldn't read this</b><p>$
 
 function connectCard(kind) {
   const steps = kind === "cloudflare" ? [
-    `In the Cloudflare dashboard, open <b>My Profile › API Tokens › Create Token</b>, and use the <b>Read analytics</b> template (only <b>Account › Account Analytics › Read</b>).`,
+    `In the Cloudflare dashboard, open <b>Manage account › Account API tokens › Create Token › Custom token</b>. Set Permissions to <b>Account · Account Analytics · Read</b> only, then <b>Create Token</b>.`,
     `Run <code>npx wrangler secret put CF_API_TOKEN</code> and paste the token.`,
-    `Run <code>npx wrangler secret put CF_ACCOUNT_ID</code> and paste your account ID (Workers & Pages › Overview, on the right).`,
+    `Run <code>npx wrangler secret put CF_ACCOUNT_ID</code> and paste your account ID: the long hex string after <b>dash.cloudflare.com/</b> in the address bar.`,
   ] : [
     `In <b>aistudio.google.com › API keys</b>, note the Google Cloud project your key belongs to.`,
     `In <b>console.cloud.google.com</b>, in that project: <b>IAM › Service accounts › Create</b>, role <b>Monitoring Viewer</b>, then <b>Keys › Add key › JSON</b>.`,
