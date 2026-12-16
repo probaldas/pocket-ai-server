@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121a2e"/><stop offset="1" stop-color="#070a14"/></linearGradient><linearGradient id="pk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".6" stop-color="#6d28d9"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient><pattern id="satin" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(40)"><rect width="6" height="6" fill="#f1edff"/><rect width="1.6" height="6" fill="#c4b5fd"/></pattern></defs>
+<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#222b45" stroke-width="3"/>
+<g>
+  <rect x="160" y="70" width="192" height="230" rx="16" fill="#dcd5fa"/>
+  <rect x="176" y="86" width="160" height="42" rx="8" fill="#3b2f6b"/>
+  <rect x="176" y="140" width="160" height="42" rx="8" fill="#3b2f6b"/>
+  <circle cx="198" cy="107" r="7" fill="#34d399"/><circle cx="198" cy="161" r="7" fill="#34d399"/>
+  <path d="M232 100 H316 M232 114 H316 M232 154 H316 M232 168 H316" stroke="#8b7fc4" stroke-width="6" stroke-linecap="round"/>
+</g><rect x="160" y="168" width="192" height="32" fill="url(#shade)"/>
+<path d="M112 200 H400 V372 Q400 384 390 390 L262 446 Q256 449 250 446 L122 390 Q112 384 112 372 Z" fill="url(#pk)"/>
+<path d="M112 200 H400 V226 H112 Z" fill="#000" opacity=".18"/>
+<path d="M126 214 H386" stroke="#c4b5fd" stroke-width="4" stroke-dasharray="10 8" stroke-linecap="round" opacity=".9"/>
+<path d="M132 236 H380 V366 L256 422 L132 366 Z" fill="none" stroke="#c4b5fd" stroke-width="4" stroke-dasharray="10 8" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M202 362 L238 272 L274 362 M216 336 H260 M306 272 V362" stroke="#2e1065" stroke-width="30" opacity=".35" transform="translate(0 3)"/>
+<path d="M202 362 L238 272 L274 362 M216 336 H260 M306 272 V362" stroke="url(#satin)" stroke-width="26"/>
+</g>
+</svg>

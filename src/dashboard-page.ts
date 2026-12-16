@@ -11,6 +11,8 @@ function shell(title: string, page: "signin" | "dash" | "none", worker: string, 
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#030712">
 <title>${esc(title)}</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/dashboard.css">
 </head><body data-page="${page}" data-worker="${esc(worker)}"><main id="app">${body}</main>${page === "none" ? "" : `<script src="/dashboard.js" defer></script>`}</body></html>`;
 }

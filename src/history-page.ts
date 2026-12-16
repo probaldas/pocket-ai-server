@@ -12,6 +12,8 @@ function shell(title: string, body: string, opts: { script?: boolean; bodyClass?
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#050506">
 <title>${title}</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/phone.css">
 <link rel="stylesheet" href="/history.css">
 </head><body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ""}><main id="app">
