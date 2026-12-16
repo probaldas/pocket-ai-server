@@ -134,7 +134,9 @@ async function pairNewWatch(key = GOOD_KEY): Promise<string> {
   assert.equal(waiting.status, 202);
   const page = await call("GET", `/s/${start.code}`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Connect your device to/);
+  const setupHtml = await page.text();
+  assert.match(setupHtml, /Connect your device to/);
+  assert.match(setupHtml, /<link rel="icon" type="image\/svg\+xml" href="\/icon\.svg">/);
   const sub = await call("POST", `/s/${start.code}`, { json: { key } });
   assert.equal(sub.status, 200, JSON.stringify(await sub.clone().json()));
   const done = await j(await call("POST", "/v1/pair/claim", { json: { code: start.code, secret: start.secret } }));
@@ -466,7 +468,9 @@ test("history: QR sign-in works once, gives a 30-day cookie, and the watch sees 
 
   const pageRes = await call("GET", "/history", { cookie });
   assert.equal(pageRes.status, 200);
-  assert.match(await pageRes.text(), /history\.js/);
+  const historyHtml = await pageRes.text();
+  assert.match(historyHtml, /history\.js/);
+  assert.match(historyHtml, /<link rel="icon" type="image\/svg\+xml" href="\/icon\.svg">/);
   assert.equal((await call("GET", "/history")).status, 401, "signed-out page");
 
   const s = await j(await call("GET", "/v1/history/settings", { token }));
@@ -1086,6 +1090,8 @@ test("dashboard: signed out, / is the sign-in page and the API refuses", async (
   assert.match(html, /data-page="signin"/);
   assert.match(html, /data-worker="pocket-ai-server"/);
   assert.match(html, /<title>Sign in · pocket-ai-server<\/title>/);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/icon\.svg">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/);
   assert.match(page.headers.get("content-security-policy")!, /script-src 'self'/);
   assert.equal((await call("GET", "/dashboard/api/overview")).status, 401);
   assert.equal((await call("GET", "/dashboard/api/devices")).status, 401);

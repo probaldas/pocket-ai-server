@@ -10,6 +10,8 @@ function shell(title: string, pill: string, body: string, script = ""): string {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>${esc(title)}</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/phone.css">
 <style>.steps{margin:0 0 20px;padding:0 0 0 20px;color:var(--muted);font-size:15px}.steps li{margin-bottom:4px}.steps b{color:var(--fg);font-weight:600}
 .note{display:flex;gap:10px;align-items:flex-start;color:var(--muted);font-size:13px;margin:4px 2px 18px}.note i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--green);margin-top:5px}

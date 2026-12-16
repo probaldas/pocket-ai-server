@@ -1,3 +1,5 @@
+<p align="center"><img src="public/icon.svg" alt="Pocket AI Server icon" width="112" height="112"></p>
+
 # Pocket AI Server
 
 Your own free AI backend, running on your own Cloudflare account.

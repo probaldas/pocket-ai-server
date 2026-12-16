@@ -30,7 +30,7 @@ button,input{font:inherit;color:inherit}
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px 64px}
 nav{display:flex;align-items:center;gap:14px;height:68px;margin-bottom:8px}
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:-.01em;margin-right:auto}
-.logo i{width:22px;height:22px;border-radius:50%;background:var(--grad);box-shadow:0 0 18px rgba(168,85,247,.55)}
+.logo i{width:28px;height:28px;background:url(/icon.svg) center/contain no-repeat;flex:none}
 .who{color:var(--muted);font-size:14px}
 
 /* typography */
