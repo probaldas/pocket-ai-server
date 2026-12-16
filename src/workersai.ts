@@ -6,6 +6,7 @@ import { HttpError, type Env } from "./env.ts";
 import { fromBase64, isWav, toBase64 } from "./audio.ts";
 import { livePrompt, type LiveReply, type Transcript } from "./gemini.ts";
 import type { Turn } from "./store.ts";
+import { isNoSpeech } from "./speech.ts";
 
 function ai(env: Env): Ai {
   if (!env.AI) throw new HttpError(503, "no_backup", "The Workers AI backup isn't set up.");
@@ -27,11 +28,13 @@ async function chat(env: Env, system: string, messages: { role: string; content:
 
 export async function transcribe(env: Env, wav: Uint8Array, lang?: string): Promise<Transcript> {
   const original = await stt(env, wav, lang);
-  if (!original) return { title: "", original: "", clean: "" };
+  // No speech: skip the cleanup model, which would otherwise make something up.
+  if (isNoSpeech(original)) return { title: "", original, clean: "" };
   const out = await chat(
     env,
     "Clean up a voice-note transcript. Remove filler words, false starts and repeats. Fix punctuation " +
-      "and capitalisation. Do not add, summarise or answer anything. Reply in exactly this format:\n" +
+      "and capitalisation. Do not add, summarise or answer anything. If the transcript is empty or has no " +
+      "real words, reply with nothing at all; never invent content. Otherwise reply in exactly this format:\n" +
       "TITLE: <2 to 5 word title>\n<cleaned text>",
     [{ role: "user", content: original }],
   );

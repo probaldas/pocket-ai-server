@@ -7,6 +7,7 @@
 //   POST   /v1/pair/claim  {code,secret}  -> 202 { status:"waiting" } | 200 { status:"done", token? }
 //   GET    /v1/status                     -> usage today, limits, models               (auth)  X-Watch-HW: <hw> saves hw once
 //   POST   /v1/transcribe  body: audio/wav -> { title, original, clean, provider }       (auth)  ?model=lite|flash&lang=en
+//                          no speech -> same fields empty + { empty: true, reason: "no_speech" }, nothing saved
 //   POST   /v1/live        body: audio/wav -> { heard, reply, provider }                (auth)  ?model=…&lang=…&new=1
 //   POST   /v1/speak       { text, voice? } -> audio/wav (or audio/mpeg from the backup) (auth)
 //   DELETE /v1/live                       -> forget the conversation                   (auth)
@@ -34,6 +35,7 @@ import {
 import { expiredPage, setupPage } from "./setup-page.ts";
 import { dashboard } from "./dashboard-api.ts";
 import * as web from "./web-auth.ts";
+import { MIN_SPEECH_SECONDS, isNoSpeech, wavDuration } from "./speech.ts";
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // ~4 minutes of 16 kHz 16-bit mono
 const MAX_SPEAK_CHARS = 1500;
@@ -303,13 +305,26 @@ const lang = (url: URL) => {
 
 async function transcribe(req: Request, env: Env, url: URL, deviceId: string): Promise<Response> {
   const wav = await readAudio(req);
+  // Too short to hold a note: answer "nothing heard" without spending a Gemini request.
+  if (wavDuration(wav) < MIN_SPEECH_SECONDS) return noSpeech("none");
   const { tier, model } = pickModel(env, url);
   const r = await withBackup(env, (k) => gemini.transcribe(env, k, model, wav, lang(url)), () => backup.transcribe(env, wav, lang(url)));
   const used = r.provider === "gemini" ? tier : "backup";
   await record(env, { [used]: 1 });
+  // No real words: drop the cleaned text (a model may invent one) and save nothing.
+  if (isNoSpeech(r.value.original)) return noSpeech(r.provider);
   const saved = await saveSafely(() => history.saveTranscript(env, deviceId, { ...r.value, seconds: history.wavSeconds(wav.length), model: used }));
   return json({ ...r.value, provider: r.provider, history_id: saved });
 }
+
+/**
+ * The answer for a recording with no speech. Keeps every field of a normal answer
+ * (empty strings, no history item), so older firmware and apps that read only
+ * title/original/clean see an empty result, which they already treat as "nothing
+ * heard". Newer callers check `empty`.
+ */
+const noSpeech = (provider: string) =>
+  json({ title: "", original: "", clean: "", provider, history_id: null, empty: true, reason: "no_speech" });
 
 /** History is a nice-to-have: if saving fails, the watch still gets its answer. */
 async function saveSafely(save: () => Promise<string | null>): Promise<string | null> {

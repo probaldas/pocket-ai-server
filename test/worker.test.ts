@@ -56,6 +56,9 @@ const OTHER_KEY = "AIzaOTHERotherOTHERother5678";
 let geminiMode: "ok" | "quota" = "ok";
 let geminiCalls: { url: string; body: any }[] = [];
 let aiCalls: string[] = [];
+/** What the fake Gemini hears in a transcribe call; null means the shopping-list note. */
+let geminiTranscript: { title: string; original: string; clean: string } | null = null;
+let whisperText = "backup heard this";
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: any, init?: any) => {
@@ -73,7 +76,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: pcm } }] } }] });
   }
   if (body.systemInstruction.parts[0].text.includes("transcribe")) {
-    return reply(JSON.stringify({ title: "Shopping list", original: "um so milk uh eggs", clean: "Milk, eggs." }));
+    return reply(JSON.stringify(geminiTranscript ?? { title: "Shopping list", original: "um so milk uh eggs", clean: "Milk, eggs." }));
   }
   const asksTitle = JSON.stringify(body.contents.at(-1)).includes("title");
   return reply(JSON.stringify({ heard: "What time is it in Tokyo?", reply: "It's about 9 PM in Tokyo.", ...(asksTitle ? { title: "Tokyo time" } : {}) }));
@@ -82,7 +85,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
 const fakeAI = {
   async run(model: string, input: any) {
     aiCalls.push(model);
-    if (model.includes("whisper")) return { text: "backup heard this" };
+    if (model.includes("whisper")) return { text: whisperText };
     if (model.includes("llama")) return { response: input.messages[0].content.startsWith("Clean") ? "TITLE: Backup note\nBackup clean." : "Backup reply." };
     if (model.includes("aura")) return new Response(pcmToWav(new Uint8Array(100), 24000)).body;
     throw new Error("unknown model " + model);
@@ -95,6 +98,8 @@ beforeEach(() => {
   geminiMode = "ok";
   geminiCalls = [];
   aiCalls = [];
+  geminiTranscript = null;
+  whisperText = "backup heard this";
   env = {
     KV: new FakeKV(), AI: fakeAI, DB: new FakeD1(), GEMINI_BASE: "https://gemini.test",
     MODEL_LITE: "lite-model", MODEL_FLASH: "flash-model", MODEL_TTS: "tts-model", TTS_VOICE: "Kore",
@@ -299,6 +304,74 @@ test("audio is checked before anything is sent", async () => {
   assert.equal((await call("POST", "/v1/transcribe", { body: "x", type: "text/plain", token })).status, 415);
   assert.equal((await call("POST", "/v1/transcribe", { body: new Uint8Array(10), type: "audio/wav", token })).status, 400);
   assert.equal(geminiCalls.length, 0);
+});
+
+// ---------- silent recordings ----------
+
+const NOTHING_HEARD = { title: "", original: "", clean: "", history_id: null, empty: true, reason: "no_speech" };
+const historyTotal = async (token: string) => (await j(await call("GET", "/v1/history", { token }))).total;
+
+test("transcribe: an empty transcript returns no_speech, drops the invented clean text and saves nothing", async () => {
+  const token = await pairNewWatch();
+  geminiTranscript = { title: "Morning thoughts", original: "", clean: "I need to remember to call the bank today." };
+  const r = await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await j(r), { ...NOTHING_HEARD, provider: "gemini" });
+  assert.equal(await historyTotal(token), 0);
+  assert.equal((await j(await call("GET", "/v1/status", { token }))).usage.lite, 1, "Gemini was still called");
+});
+
+test("transcribe: a transcript of only fillers and markers counts as no speech", async () => {
+  const token = await pairNewWatch();
+  for (const original of ["   ", "[silence]", "(inaudible) [Silence]", "um... uh", "<noise> hmm", "Okay.", "No speech detected."]) {
+    geminiTranscript = { title: "Note", original, clean: "Something made up." };
+    assert.deepEqual(await j(await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token })),
+      { ...NOTHING_HEARD, provider: "gemini" }, JSON.stringify(original));
+  }
+  assert.equal(await historyTotal(token), 0);
+  // Two real words are a note, and so is a short sentence with no spaces.
+  for (const original of ["Buy milk", "牛乳を買う"]) {
+    geminiTranscript = { title: "Note", original, clean: original };
+    const r = await j(await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token }));
+    assert.equal(r.empty, undefined, original);
+    assert.ok(r.history_id, original);
+  }
+});
+
+test("transcribe: audio under half a second skips Gemini and returns the same empty result", async () => {
+  const token = await pairNewWatch();
+  const short = pcmToWav(new Uint8Array(12800), 16000); // 0.4 s
+  const r = await call("POST", "/v1/transcribe", { body: short, type: "audio/wav", token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await j(r), { ...NOTHING_HEARD, provider: "none" });
+  assert.equal(geminiCalls.length, 0);
+  assert.equal(aiCalls.length, 0);
+  assert.equal(await historyTotal(token), 0);
+  assert.equal((await j(await call("GET", "/v1/status", { token }))).usage.lite, 0, "no request counted");
+});
+
+test("transcribe: the backup skips its cleanup model when Whisper hears nothing", async () => {
+  const token = await pairNewWatch();
+  geminiMode = "quota";
+  whisperText = " [BLANK_AUDIO] ";
+  assert.deepEqual(await j(await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token })),
+    { ...NOTHING_HEARD, provider: "workers-ai" });
+  assert.deepEqual(aiCalls, ["@cf/openai/whisper-large-v3-turbo"], "no Llama call");
+  assert.equal(await historyTotal(token), 0);
+});
+
+test("transcribe: an owner app session gets the same empty result", async () => {
+  const s = await j(await call("POST", "/history/api/owner", { json: { key: GOOD_KEY, label: "iPhone · Memo" }, headers: APP }));
+  geminiTranscript = { title: "", original: "", clean: "Invented." };
+  assert.deepEqual(await j(await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token: s.token })),
+    { ...NOTHING_HEARD, provider: "gemini" });
+  assert.equal((await j(await call("GET", "/history/api/items", { token: s.token }))).items.length, 0);
+});
+
+test("the transcribe prompts tell the model never to invent text", async () => {
+  const token = await pairNewWatch();
+  await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token });
+  assert.match(geminiCalls.at(-1)!.body.systemInstruction.parts[0].text, /Never guess or invent words/);
 });
 
 // ---------- AI history ----------

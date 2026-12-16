@@ -108,15 +108,21 @@ Auth: a device token, or an **owner** app session. Items an app makes are saved 
 | Call | Body | Returns |
 | --- | --- | --- |
 | `GET /v1/status` | | `{ok, key_saved, backup, day, models: {lite, flash, tts}, usage: {lite, flash, tts, backup}, limits: {lite, flash, tts}}`. `day` resets at midnight Pacific. A device may send its `hw` as header `X-Watch-HW`; the Worker saves it once if the device has none yet (for devices paired before `hw` existed). |
-| `POST /v1/transcribe?model=lite\|flash&lang=en` | `audio/wav`, 16 kHz 16-bit mono | `{title, original, clean, provider, history_id}` |
+| `POST /v1/transcribe?model=lite\|flash&lang=en` | `audio/wav`, 16 kHz 16-bit mono | `{title, original, clean, provider, history_id}`. With no speech: the same fields, empty, plus `empty: true, reason: "no_speech"` (see below). |
 | `POST /v1/live?model=lite\|flash&lang=en&new=1` | `audio/wav` | `{heard, reply, provider, history_id}`. Remembers about 10 minutes of context; `new=1` starts over. |
 | `DELETE /v1/live` | | `{ok}`. Forgets the conversation. |
 | `POST /v1/speak` | `{text, voice?}` (text up to 1,500 characters) | `audio/wav` 24 kHz from Gemini. The backup may send `audio/mpeg`. Header `x-provider`. |
 
 - `model` defaults to `lite`. `lang` is an optional hint like `en` or `pt-BR`.
-- `provider` is `gemini` or `workers-ai`.
+- `provider` is `gemini` or `workers-ai` (or `none` for a too-short "nothing heard" answer).
 - `history_id` is `null` when history is off or saving failed. The AI answer is still returned.
 - Live is two calls on purpose: text first, so captions appear, then `/v1/speak` for the audio.
+- **Nothing heard** (added Dec 2026): when a recording has no speech, `/v1/transcribe` answers
+  `200 {"title": "", "original": "", "clean": "", "provider": "...", "history_id": null, "empty": true, "reason": "no_speech"}`
+  and saves nothing. "No speech" means the raw transcript is empty, or only markers like `[silence]`
+  and fillers like "um", or fewer than 2 real words. Audio under 0.5 s gets this answer without
+  calling any AI, with `provider` `none`. Show a short "Nothing heard" message. Callers that predate
+  `empty` see empty `clean` text, which DasOrb firmware already treats as nothing heard.
 
 ## Device only
 
