@@ -27,8 +27,9 @@ Read README.md for the full picture and API.md for the HTTP contract.
 - Add a test for every behaviour change.
 - Don't run `npm install` in a folder shared with the Mac from a Linux VM (workerd binaries are
   per platform).
-- Probal's own Worker is named `dasorb` and deploys with `npm run deploy:local`
-  (`wrangler.local.toml`). Renaming it would change its URL and un-pair every watch.
+- Probal's own Worker uses the default name `pocket-ai-server` and deploys with
+  `npm run deploy:local` (`wrangler.local.toml`, which holds its KV/D1 ids and `ASSISTANT_NAME`).
+  Renaming it would change its URL and un-pair every device.
 
 ## About Probal
 
