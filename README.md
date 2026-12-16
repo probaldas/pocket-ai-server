@@ -64,7 +64,33 @@ You don't need a credit card, a domain or a server.
 
 ## Set it up
 
-About ten minutes, once.
+About ten minutes, once. Make the two accounts above first, then:
+
+```sh
+git clone https://github.com/probaldas/pocket-ai-server.git
+cd pocket-ai-server
+npm run setup
+```
+
+The setup script:
+
+1. Checks your Node.js version and installs the dependencies.
+2. Signs you in to Cloudflare in your browser (`wrangler login`), if you aren't already.
+3. Asks for a Worker name, the first time only. The name is part of your address. If you pick
+   something other than `pocket-ai-server`, it goes into `wrangler.local.toml` (gitignored), so
+   `git pull` never conflicts.
+4. Asks for your Gemini API key without showing it, and checks it with Google. Press Enter to skip
+   and paste the key on a device's setup page instead.
+5. Deploys the Worker.
+6. Saves the key as a Cloudflare secret (`GEMINI_API_KEY`). The key is handed to Wrangler directly;
+   it never goes into a file, onto a command line or into the output.
+7. Checks the Worker answers, and prints its address.
+
+Run it again any time to update. It skips what's already done.
+
+### By hand
+
+If you'd rather see every step:
 
 ```sh
 git clone https://github.com/probaldas/pocket-ai-server.git
@@ -96,7 +122,8 @@ saving it. If you'd rather set it from the command line, you can:
 npx wrangler secret put GEMINI_API_KEY
 ```
 
-A key set this way wins over one pasted on a page, and the pages can't change it.
+A key set this way (by hand or by `npm run setup`) wins over one pasted on a page, and the pages
+can't change it. To change it, run the same command again.
 
 > **Want a different Worker name?** The name is part of the address. Change `name` in
 > `wrangler.toml` before your first deploy. If you change it later, you get a new address and every
@@ -288,9 +315,11 @@ npm run dev:local
 ```sh
 cd pocket-ai-server
 git pull
-npm install
-npx wrangler deploy
+npm run setup
 ```
+
+Or by hand: `git pull`, `npm install`, then `npx wrangler deploy` (or `npm run deploy:local` if you
+use `wrangler.local.toml`).
 
 Your key, devices and history live in your Cloudflare account, not in the code, so an update keeps
 them. If `git pull` complains about `wrangler.toml`, keep your own ids, or move your settings into
@@ -350,7 +379,7 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
 
 ```sh
 npm install
-npm test          # 45 tests with a fake Gemini, KV, D1 and Workers AI; no account needed
+npm test          # tests with a fake Gemini, KV, D1, Workers AI and Wrangler; no account needed
 npm run check     # TypeScript type check
 npx wrangler dev  # runs the Worker locally at http://localhost:8787
 ```
@@ -380,6 +409,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
 | `src/qr.ts` | QR codes as SVG (uqr). |
 | `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
+| `scripts/setup.mjs`, `scripts/setup-lib.mjs` | `npm run setup`. |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
 
