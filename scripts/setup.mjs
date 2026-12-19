@@ -177,7 +177,14 @@ async function main() {
   }
 
   // 6. Deploy
+  if (!exists) {
+    info("On a new Cloudflare account, Wrangler first asks you to pick a workers.dev subdomain. It's the last part of your address, the same for all your Workers.");
+  }
   info("Deploying…");
+  // On a first deploy, Wrangler creates the KV namespace and D1 database and writes their ids into
+  // the config. Later deploys find them without the ids, so when that config is the tracked
+  // wrangler.toml, put it back as it was: then `git pull` never conflicts with it.
+  const tracked = config === "wrangler.toml" ? readFileSync(config, "utf8") : null;
   const dir = mkdtempSync(join(tmpdir(), "pocket-ai-setup-"));
   const outFile = join(dir, "wrangler-output.json");
   const deployed = run(NPX, ["wrangler", "deploy", "-c", config], {
@@ -185,6 +192,7 @@ async function main() {
   });
   const url = existsSync(outFile) ? deployedUrl(readFileSync(outFile, "utf8")) : null;
   rmSync(dir, { recursive: true, force: true });
+  if (tracked !== null && readFileSync(config, "utf8") !== tracked) writeFileSync(config, tracked);
   if (!deployed) fail("The deploy failed. Check the messages above, then run `npm run setup` again.");
   ok("Deployed");
 

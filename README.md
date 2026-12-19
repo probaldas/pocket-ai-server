@@ -55,7 +55,8 @@ Building your own client? The HTTP API is documented in [API.md](API.md).
 
 ## What you need
 
-- A free **Cloudflare account**: <https://dash.cloudflare.com/sign-up>
+- A free **Cloudflare account**: <https://dash.cloudflare.com/sign-up>. Click the link in the
+  email Cloudflare sends you: a new account needs a verified email address before it can deploy.
 - A free **Gemini API key** from Google AI Studio: <https://aistudio.google.com/apikey>
 - **Node.js 22.12 or newer** and **git** on your computer.
   - macOS with Homebrew: `brew install node@22`. If your default `node` is older, run
@@ -83,12 +84,18 @@ The setup script:
    `git pull` never conflicts.
 4. Asks for your Gemini API key without showing it, and checks it with Google. Press Enter to skip
    and paste the key on a device's setup page instead.
-5. Deploys the Worker.
+5. Deploys the Worker. On a brand-new Cloudflare account, Wrangler first asks you to pick a
+   **workers.dev subdomain**: the last part of your address, shared by all your Workers. Pick
+   something you're happy to keep; changing it later changes every Worker's address.
 6. Saves the key as a Cloudflare secret (`GEMINI_API_KEY`). The key is handed to Wrangler directly;
    it never goes into a file, onto a command line or into the output.
 7. Checks the Worker answers, and prints its address.
 
 Run it again any time to update. It skips what's already done.
+
+On the first deploy, Wrangler also creates the Worker's storage on your account (see below). It
+writes the new ids into the config; the setup script takes them out of `wrangler.toml` again, so
+`git pull` never trips over them. Later deploys find the storage without them.
 
 ### By hand
 
@@ -99,13 +106,14 @@ git clone https://github.com/probaldas/pocket-ai-server.git
 cd pocket-ai-server
 npm install
 npx wrangler login      # opens Cloudflare in your browser; allow access
-npx wrangler deploy
+npx wrangler deploy     # on a new account, it first asks for a workers.dev subdomain
 ```
 
 On the first deploy, Wrangler (Cloudflare's command-line tool) creates the two storage spaces the
-Worker needs on your account: a **KV namespace** for settings, and a **D1 database** called
-`pocket-ai-history` for your notes. It may write their ids into `wrangler.toml`. Keep those ids;
-they aren't secrets.
+Worker needs on your account: a **KV namespace** (`pocket-ai-server-kv`) for settings, and a
+**D1 database** called `pocket-ai-history` for your notes. It writes their ids into
+`wrangler.toml`. They aren't secrets, and later deploys find the storage without them, so you can
+undo that change with `git checkout wrangler.toml` to keep `git pull` simple.
 
 When it finishes, the deploy prints your Worker's address:
 
@@ -127,11 +135,17 @@ npx wrangler secret put GEMINI_API_KEY
 A key set this way (by hand or by `npm run setup`) wins over one pasted on a page, and the pages
 can't change it. To change it, run the same command again.
 
-> **Want a different Worker name?** The name is part of the address. Change `name` in
-> `wrangler.toml` before your first deploy. If you change it later, you get a new address and every
-> device has to be set up again.
+> **Want a different Worker name?** The name is part of the address. Set it before your first
+> deploy: `npm run setup` asks for it, or by hand, copy `wrangler.toml` to `wrangler.local.toml`,
+> change `name` there and deploy with `npm run deploy:local` (see
+> [Your own settings](#your-own-settings-without-touching-wranglertoml)). If you change it later,
+> you get a new address and every device has to be set up again.
 
 ## Connect your devices
+
+No watch or Memo yet? Open your Worker's address in a browser and sign in to the dashboard with
+your Gemini key (this works once the key is saved, for example by `npm run setup`). Any app that
+speaks the [API](API.md) can connect too.
 
 ### DasOrb watch
 
@@ -343,11 +357,14 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
   as long as its firmware sends its hardware id (`hw`, see API.md); older firmware pairs as a new
   watch.
 - **A signed-in phone or browser**: in the history settings or the dashboard's Devices list, sign it out.
-- **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV:
+- **Everything** (panic button): delete the `tok:` keys and `cfg:gemini_key` in KV. Find your KV
+  namespace's id first (the one named `<worker name>-kv`):
   ```sh
-  npx wrangler kv key list --binding KV --remote
-  npx wrangler kv key delete --binding KV --remote "cfg:gemini_key"
+  npx wrangler kv namespace list
+  npx wrangler kv key list --namespace-id <id> --remote
+  npx wrangler kv key delete --namespace-id <id> --remote "cfg:gemini_key"
   ```
+  If you set the key as a secret, also run `npx wrangler secret delete GEMINI_API_KEY`.
   Then delete the key in Google AI Studio and make a new one.
 - **All history**: **Delete all** in the history settings, or
   `npx wrangler d1 execute pocket-ai-history --remote --command "DELETE FROM items"`.
@@ -375,6 +392,8 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
 | `key_mismatch` on the setup page | This Worker already has a different key. Paste the same one, or change it from a paired watch. |
 | `no_history` | The D1 database isn't bound. Check the `[[d1_databases]]` block and deploy again. |
 | `npm install` or `wrangler` fails | Check `node -v` is 22.12 or newer. |
+| The deploy asks about email, or says your account can't deploy yet | Verify your email address: Cloudflare sent a link when you signed up (resend it under **My Profile** in the dashboard). Then run `npm run setup` again. |
+| `You need to register a workers.dev subdomain` | Run `npm run setup` (or `npx wrangler deploy`) in a terminal and answer its question, or pick one in the Cloudflare dashboard under **Workers & Pages**. |
 | Transcribe is slow | Long recordings take a while on the free tier. Try `lite`, or a shorter recording. |
 
 ## Developing

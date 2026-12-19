@@ -89,6 +89,9 @@ if (cmd.startsWith("whoami")) { log({ args }); process.exit(0); }
 if (cmd === "secret list") { log({ args }); process.exit(1); }
 if (cmd.startsWith("deploy")) {
   log({ args });
+  // Like Wrangler on a first deploy: write the new KV and D1 ids into the config it was given.
+  const config = args[args.indexOf("-c") + 1];
+  fs.appendFileSync(config, '\\n[[kv_namespaces]]\\nbinding = "KV"\\nid = "provisioned"\\n');
   fs.writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: "deploy", targets: [process.env.FAKE_URL] }) + "\\n");
   process.exit(0);
 }
@@ -108,7 +111,8 @@ function listen(server: Server): Promise<string> {
   }));
 }
 
-test("setup: a first run deploys, then saves the key through stdin only", { skip: process.platform === "win32" }, async () => {
+/** Runs `npm run setup` in a scratch folder with a fake Wrangler, Google and Worker. */
+async function runSetup(input: string) {
   const dir = mkdtempSync(join(tmpdir(), "pai-setup-test-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
@@ -133,8 +137,6 @@ test("setup: a first run deploys, then saves the key through stdin only", { skip
   const [googleUrl, workerUrl] = await Promise.all([listen(google), listen(workerSrv)]);
 
   try {
-    // Answers: name (new name), a wrong key, then the right one.
-    const input = "my-ai\nAIza-wrong\nAIza-good\n";
     const { code, out } = await new Promise<{ code: number | null; out: string }>((resolve) => {
       const p = spawn(process.execPath, [join(repo, "scripts", "setup.mjs")], {
         env: {
@@ -151,28 +153,51 @@ test("setup: a first run deploys, then saves the key through stdin only", { skip
       const feed = () => { const l = lines.shift(); if (l) { p.stdin.write(l); setTimeout(feed, 150); } else p.stdin.end(); };
       setTimeout(feed, 300);
     });
-
-    assert.equal(code, 0, out);
-    assert.match(out, /Google didn't accept that key/);
-    assert.match(out, /Key checked with Google/);
-    assert.match(out, /Your Worker is running/);
-    assert.ok(out.includes(workerUrl), "prints the address");
-    assert.ok(!out.includes("AIza-good"), "never prints the key");
-
-    // A new name goes into wrangler.local.toml; wrangler.toml is left alone.
-    assert.ok(existsSync(join(dir, "wrangler.local.toml")));
-    assert.equal(tomlName(readFileSync(join(dir, "wrangler.local.toml"), "utf8")), "my-ai");
-    assert.equal(tomlName(readFileSync(join(dir, "wrangler.toml"), "utf8")), "pocket-ai-server");
-
     const calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    const names = calls.map((c) => c.args.slice(1, 3).join(" "));
-    assert.ok(names.indexOf("deploy -c") < names.indexOf("secret put"), "deploys before saving the secret");
-    const put = calls.find((c) => c.args[1] === "secret" && c.args[2] === "put");
-    assert.deepEqual(put.args, ["wrangler", "secret", "put", "GEMINI_API_KEY", "-c", "wrangler.local.toml"]);
-    assert.equal(put.stdin, "AIza-good", "the key reaches Wrangler on stdin");
-    for (const c of calls) assert.ok(!c.args.join(" ").includes("AIza"), "the key is never an argument");
+    return { code, out, dir, calls, workerUrl };
   } finally {
     google.close();
     workerSrv.close();
   }
+}
+
+test("setup: a first run deploys, then saves the key through stdin only", { skip: process.platform === "win32" }, async () => {
+  // Answers: name (new name), a wrong key, then the right one.
+  const { code, out, dir, calls, workerUrl } = await runSetup("my-ai\nAIza-wrong\nAIza-good\n");
+
+  assert.equal(code, 0, out);
+  assert.match(out, /Google didn't accept that key/);
+  assert.match(out, /Key checked with Google/);
+  assert.match(out, /Your Worker is running/);
+  assert.ok(out.includes(workerUrl), "prints the address");
+  assert.ok(!out.includes("AIza-good"), "never prints the key");
+
+  // A new name goes into wrangler.local.toml, which keeps the new ids; wrangler.toml is left alone.
+  assert.ok(existsSync(join(dir, "wrangler.local.toml")));
+  const local = readFileSync(join(dir, "wrangler.local.toml"), "utf8");
+  assert.equal(tomlName(local), "my-ai");
+  assert.match(local, /id = "provisioned"/);
+  assert.equal(readFileSync(join(dir, "wrangler.toml"), "utf8"), readFileSync(join(repo, "wrangler.toml"), "utf8"));
+
+  const names = calls.map((c) => c.args.slice(1, 3).join(" "));
+  assert.ok(names.indexOf("deploy -c") < names.indexOf("secret put"), "deploys before saving the secret");
+  const put = calls.find((c) => c.args[1] === "secret" && c.args[2] === "put");
+  assert.deepEqual(put.args, ["wrangler", "secret", "put", "GEMINI_API_KEY", "-c", "wrangler.local.toml"]);
+  assert.equal(put.stdin, "AIza-good", "the key reaches Wrangler on stdin");
+  for (const c of calls) assert.ok(!c.args.join(" ").includes("AIza"), "the key is never an argument");
+});
+
+test("setup: with the default name, wrangler.toml stays as tracked, so git pull won't conflict", { skip: process.platform === "win32" }, async () => {
+  // Answers: Enter for the default name, Enter to skip the key.
+  const { code, out, dir, calls } = await runSetup("\n\n");
+
+  assert.equal(code, 0, out);
+  assert.match(out, /pick a workers\.dev subdomain/);
+  assert.match(out, /Skipped/);
+  assert.ok(!existsSync(join(dir, "wrangler.local.toml")));
+  assert.equal(readFileSync(join(dir, "wrangler.toml"), "utf8"), readFileSync(join(repo, "wrangler.toml"), "utf8"),
+    "the ids Wrangler wrote are taken out again");
+  const deploy = calls.find((c) => c.args[1] === "deploy");
+  assert.deepEqual(deploy.args, ["wrangler", "deploy", "-c", "wrangler.toml"]);
+  assert.ok(!calls.some((c) => c.args[1] === "secret" && c.args[2] === "put"), "no key, no secret");
 });
