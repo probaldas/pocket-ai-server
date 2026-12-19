@@ -27,8 +27,8 @@ watch / phone app ──(device token)──▶ your Worker ──(your Gemini k
 
 | Client | What it is |
 | --- | --- |
-| **DasOrb** | Custom firmware for the M5Stack StopWatch: push-to-talk voice chat, Transcribe, and recent notes on your wrist. |
-| **Memo** | An iPhone app for your notes history, recording and voice chat. It can also pair your watches. |
+| **[DasOrb](https://dasorb.probal.dev)** | Custom firmware for the M5Stack StopWatch: push-to-talk voice chat, Transcribe, and recent notes on your wrist. [Install guide](https://dasorb.probal.dev/docs/install.html), [source](https://github.com/probaldas/das-orb). |
+| **[Memo](https://github.com/probaldas/memo)** | An iPhone app for your notes history, recording and voice chat. It can also pair your watches. |
 | **Any browser** | The Worker's own `/history` page, for reading, searching and exporting your notes. |
 
 Building your own client? The HTTP API is documented in [API.md](API.md).
@@ -149,6 +149,8 @@ speaks the [API](API.md) can connect too.
 
 ### DasOrb watch
 
+First install DasOrb on the watch: see the [install guide](https://dasorb.probal.dev/docs/install.html).
+
 1. On the watch, open **AI › Set up**. It shows a QR code with the address of the watch's own
    setup page.
 2. Scan it with your phone, on the same Wi-Fi as the watch, and type in your Worker's address.
@@ -162,6 +164,8 @@ Pairing more watches works the same way, but the page only accepts **the same ke
 first time. Strangers who see a setup code can't take over your Worker.
 
 ### Memo (iPhone)
+
+Memo's source code is at <https://github.com/probaldas/memo>.
 
 Open Memo, choose **Set it up**, then enter your Worker's address and your Gemini key. On a fresh
 Worker, the first key Google accepts is saved. After that, signing in needs the same key.
