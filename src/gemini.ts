@@ -137,9 +137,8 @@ export async function live(
 ): Promise<LiveReply> {
   const contents: { role: string; parts: any[] }[] = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
   const first = history.length === 0;
-  const ask = first
-    ? "(Spoken question. Put what I said in heard, your answer in reply, and a 2 to 4 word title for this conversation in title.)"
-    : "(Spoken question. Put what I said in heard, your answer in reply.)";
+  const ask = `(Spoken question. If it is about the weather${ctx.location ? "" : " in a city I named"} and you have no get_weather result yet, call get_weather now. ` +
+    `Otherwise put what I said in heard, your answer in reply${first ? ", and a 2 to 4 word title for this conversation in title" : ""}.)`;
   contents.push({ role: "user", parts: [audioPart(wav), { text: ask }] });
   const properties: Record<string, unknown> = { heard: { type: "STRING" }, reply: { type: "STRING" } };
   if (first) properties.title = { type: "STRING" };
