@@ -42,6 +42,12 @@
 //                                            its id, name and history, `label` is ignored, and its old token stops working.
 //   POST /history/api/watches/<id>/rename { label }  -> { ok, device }
 //   POST /history/api/watches/<id>/unpair    revoke its token and sign out its phones; its items stay
+//
+// The saved location, for an owner session only (see location.ts):
+//   GET  /history/api/location               -> { location } (null when none is saved)
+//   POST /history/api/location/search { q, lang? }        -> { places }
+//   POST /history/api/location { place_id, lang? } | { name, region?, country?, country_code?, latitude, longitude, timezone }
+//   POST /history/api/location/remove        -> { ok, location: null }
 
 import { HttpError, json, type Env } from "./env.ts";
 import * as h from "./history.ts";
@@ -52,6 +58,7 @@ import { getGeminiKey, setGeminiKey } from "./store.ts";
 import * as gemini from "./gemini.ts";
 import { expiredPage, historyPage, signInPage, signedOutPage } from "./history-page.ts";
 import * as web from "./web-auth.ts";
+import { locationApi } from "./location.ts";
 
 const ID = "([A-Za-z0-9_-]{6,20})";
 
@@ -237,6 +244,10 @@ export async function historyPhone(req: Request, env: Env, url: URL): Promise<Re
     return json(await h.newAppSession(env, device, h.appLabel(raw), label));
   }
   if (api.startsWith("/watches")) return watchesApi(req, env, api, m, device);
+  if (api === "/location" || api.startsWith("/location/")) {
+    if (device !== h.ALL) return json({ error: "forbidden", message: "Sign in with your Worker's key to see or change the location." }, 403);
+    return locationApi(req, env, api.slice("/location".length));
+  }
   if (api.startsWith("/web/")) return memoApprove(req, env, api, m, phone);
   if (api === "/signout" && m === "POST") {
     await h.signOutPhone(env, device, phone.id);

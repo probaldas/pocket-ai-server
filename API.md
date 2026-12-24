@@ -1,6 +1,6 @@
 # Pocket AI Server HTTP API
 
-API version: **1.1** (this document). It describes what devices in the field rely on.
+API version: **1.2** (this document). It describes what devices in the field rely on.
 
 Two kinds of clients depend on it:
 
@@ -63,6 +63,7 @@ address typed by the user really is one.
 | 429 | `too_many` | Too many wrong tries. |
 | 500 | `server_error` | Unexpected error. |
 | 502 | `gemini_error`, `bad_model`, `backup_error` | Gemini or the backup returned an error. |
+| 502 | `places_unavailable` | City search (Open-Meteo) can't be reached. Try again in a few minutes. |
 | 503 | `limit` | Out of free requests today (Gemini, and the backup if on). |
 | 503 | `no_key` | No Gemini key saved yet and the backup is off. |
 | 503 | `no_backup` | The backup was needed but isn't bound. |
@@ -98,7 +99,10 @@ The first key pasted on a fresh Worker is saved. After that, only the same key p
 Five wrong tries end a setup code (`429 too_many`).
 
 Setup page routes (used by the page itself): `GET /s/<code>`, `POST /s/<code>` `{key}`,
-`GET /s/<code>/devices` and `POST /s/<code>/unpair` `{id}` (settings mode only).
+`GET /s/<code>/devices` and `POST /s/<code>/unpair` `{id}` (settings mode only). When the key is
+accepted for a new device and no location is saved, the answer has a `location_grant`: the page may
+send it as `X-Location-Grant` to `POST /s/<code>/location/search` and, once, `POST /s/<code>/location`
+(same bodies as [Location](#location-owner-session-only)). It lasts 10 minutes.
 
 ## AI
 
@@ -117,6 +121,10 @@ Auth: a device token, or an **owner** app session. Items an app makes are saved 
 - `provider` is `gemini` or `workers-ai` (or `none` for a too-short "nothing heard" answer).
 - `history_id` is `null` when history is off or saving failed. The AI answer is still returned.
 - Live is two calls on purpose: text first, so captions appear, then `/v1/speak` for the audio.
+- **Weather** (added in 1.2): Live can look up a 7-day forecast for a city the user names, or for the
+  saved [location](#location-owner-session-only). The response doesn't change, but a weather question
+  takes two Gemini requests, so it is slower and `usage` goes up by 2. The `workers-ai` backup can't
+  look up the weather and says so.
 - **Nothing heard** (added Dec 2026): when a recording has no speech, `/v1/transcribe` answers
   `200 {"title": "", "original": "", "clean": "", "provider": "...", "history_id": null, "empty": true, "reason": "no_speech"}`
   and saves nothing. "No speech" means the raw transcript is empty, or only markers like `[silence]`
@@ -185,6 +193,42 @@ An owner session sees every device's items. A one-device session sees only that 
 | `POST /history/api/watches/<id>/rename` | `{label}` | `{ok, device}`. Labels are one line, up to 40 characters. |
 | `POST /history/api/watches/<id>/unpair` | | Revokes its token and signs out its phones. Its items stay. |
 
+### Location (owner session only)
+
+Added in 1.2. One approximate location per Worker, shared by all its devices. Live uses it for the
+weather and the local date and time; Transcribe never gets it. Other sessions get `403 forbidden`.
+
+| Call | Body | Returns |
+| --- | --- | --- |
+| `GET /history/api/location` | | `{location}`: the record below, or `null` when none is saved. |
+| `POST /history/api/location/search` | `{q, lang?}` | `{places: [{id, name, region, country, country_code, timezone}]}`, up to 5, best first. No match is `200` with an empty list. |
+| `POST /history/api/location` | `{place_id, lang?}` or `{name, region?, country?, country_code?, latitude, longitude, timezone}` | `{location}` as saved. |
+| `POST /history/api/location/remove` | `{}` | `{ok: true, location: null}`, also when none was saved. |
+
+```json
+{"name": "London", "region": "England", "country": "United Kingdom", "country_code": "GB",
+ "latitude": 51.5, "longitude": -0.1, "timezone": "Europe/London", "source": "city", "updated": 1798140000000}
+```
+
+- **Older Workers** answer `404` on `GET /history/api/location`. Hide the feature then.
+- **From a search**: send the picked `id` (a number) as `place_id`. The Worker looks the place up again
+  and saves that, with `source` `city`; anything else in the body is ignored. An unknown id is
+  `404 not_found`.
+- **From a device**: `name`, `latitude`, `longitude` and `timezone` are required, and `source` is
+  `device`. Coordinates are numbers. They are rounded to 1 decimal (about 10 km) before saving, but a
+  client should round them before sending too.
+- `timezone` is an IANA name like `Europe/London`. `region`, `country` and `country_code` (two letters,
+  saved in capitals) may be `null` or left out.
+- `q` and the names are one line of at most 80 characters, with no control characters. Anything else is
+  `400 bad_request`.
+- `lang` (like `en` or `pt-BR`) is the language for place names. The default is English.
+- `updated` is Unix milliseconds.
+- `502 places_unavailable`: the city list can't be reached. Its message can be shown as is.
+- Like every POST here, `remove` needs `Content-Type: application/json`, even with an empty body.
+- A change can take up to a minute to reach every device (Cloudflare KV caches reads).
+- City data and forecasts are from [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0). Credit them
+  where you show search results.
+
 ### Approving a browser for the dashboard (owner app session only)
 
 The dashboard's sign-in page shows a QR with `https://<worker>/?m=<id>` (`id`: 16 characters, same
@@ -227,3 +271,6 @@ own counters (see the README).
 - **1.1** (2026-12): added, nothing removed. Dashboard sign-in for devices (`/v1/web/link`) and for
   apps (`/history/api/web/<id>`), error codes `bad_code`, `not_set_up` and `wrong_number`. `GET /` is
   now the dashboard instead of the "running" page.
+- **1.2** (2026-12): added, nothing removed. The saved location (`/history/api/location`), error code
+  `places_unavailable`, and weather answers in Live. `/v1/live` keeps its response and status codes, so
+  older apps and firmware work unchanged.

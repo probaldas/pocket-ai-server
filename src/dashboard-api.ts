@@ -9,6 +9,7 @@
 //   GET  /dashboard/api/overview                      -> worker health, which analytics are connected
 //   GET  /dashboard/api/metrics/cloudflare?days=7|30  -> fetched from Cloudflare's GraphQL Analytics API
 //   GET  /dashboard/api/metrics/gemini?days=7|30      -> the Worker's own Gemini counters (estimates)
+//   GET  /dashboard/api/location, POST /dashboard/api/location[/search|/remove]   the saved location (location.ts)
 //   GET  /dashboard/api/devices                       -> { watches, sessions }
 //   POST /dashboard/api/watches/<id>/rename { label }  POST /dashboard/api/watches/<id>/unpair
 //   POST /dashboard/api/sessions/<id>/signout         POST /dashboard/api/signout
@@ -25,6 +26,7 @@ import { dashboardShell, noDatabasePage, signInShell } from "./dashboard-page.ts
 import { getGeminiKey } from "./store.ts";
 import { listDevices, renameDevice, revokeDeviceById, sha256hex, watchLabel } from "./tokens.ts";
 import { qrSvg } from "./qr.ts";
+import { locationApi } from "./location.ts";
 
 /** Memo QRs one network address may start a day, and all addresses together: keeps D1 writes bounded. */
 export const MEMO_STARTS_PER_IP = 60;
@@ -130,6 +132,8 @@ export async function dashboard(req: Request, env: Env, url: URL): Promise<Respo
   }
   if (api === "/metrics/cloudflare" && m === "GET") return json(await cloudflareMetrics(env, days, fresh));
   if (api === "/metrics/gemini" && m === "GET") return json(await geminiEstimates(env, days));
+
+  if (api === "/location" || api.startsWith("/location/")) return locationApi(req, env, api.slice("/location".length));
 
   if (api === "/devices" && m === "GET") {
     const [devices, sessions] = await Promise.all([listDevices(env), h.listSessions(env)]);

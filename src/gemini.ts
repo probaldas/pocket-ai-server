@@ -3,6 +3,7 @@
 import { HttpError, type Env } from "./env.ts";
 import { fromBase64, isWav, pcmToWav, rateFromMime, toBase64 } from "./audio.ts";
 import type { Turn } from "./store.ts";
+import { WEATHER_TOOL, contextPrompt, getWeather, type LiveContext } from "./weather.ts";
 
 /** Gemini said no for a reason the backup can cover (out of quota, overloaded, down). */
 export class GeminiUnavailable extends Error {
@@ -55,7 +56,9 @@ function parseJson<T>(resp: any): T {
   } catch {
     // Some models wrap JSON in ```fences``` despite being asked not to.
     const m = /\{[\s\S]*\}/.exec(t);
-    if (m) return JSON.parse(m[0]) as T;
+    try {
+      if (m) return JSON.parse(m[0]) as T;
+    } catch { /* the parser's message quotes the answer, so it must not reach the logs */ }
     throw new HttpError(502, "gemini_error", "Gemini sent an unreadable answer.");
   }
 }
@@ -123,24 +126,55 @@ export interface LiveReply {
   title?: string;
 }
 
-export async function live(env: Env, key: string, model: string, wav: Uint8Array, history: Turn[], lang?: string): Promise<LiveReply> {
-  const contents = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
+const MAX_LOOKUPS = 3; // tool calls answered in one turn ("Paris or Rome?")
+
+/**
+ * One Live turn. A weather question takes two requests: Gemini asks for get_weather, the Worker runs it
+ * and sends the result back. `spent.requests` counts the ones Gemini answered, also when a later one fails.
+ */
+export async function live(
+  env: Env, key: string, model: string, wav: Uint8Array, history: Turn[], ctx: LiveContext, spent: { requests: number }, lang?: string,
+): Promise<LiveReply> {
+  const contents: { role: string; parts: any[] }[] = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
   const first = history.length === 0;
   const ask = first
     ? "(Spoken question. Put what I said in heard, your answer in reply, and a 2 to 4 word title for this conversation in title.)"
     : "(Spoken question. Put what I said in heard, your answer in reply.)";
-  contents.push({ role: "user", parts: [audioPart(wav) as any, { text: ask }] });
+  contents.push({ role: "user", parts: [audioPart(wav), { text: ask }] });
   const properties: Record<string, unknown> = { heard: { type: "STRING" }, reply: { type: "STRING" } };
   if (first) properties.title = { type: "STRING" };
-  const resp = await call(env, key, model, {
-    systemInstruction: { parts: [{ text: livePrompt(env) + (lang ? ` The user's language is probably "${lang}".` : "") }] },
+  const request = {
+    systemInstruction: { parts: [{ text: livePrompt(env) + (lang ? ` The user's language is probably "${lang}".` : "") + contextPrompt(ctx, true) }] },
     contents,
+    tools: [WEATHER_TOOL],
     generationConfig: {
       temperature: 0.7,
       responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties, required: ["heard", "reply"] },
     },
-  });
+  };
+  let resp = await call(env, key, model, request);
+  spent.requests++;
+
+  const turn = resp?.candidates?.[0]?.content;
+  const calls: any[] = (turn?.parts ?? []).filter((p: any) => p.functionCall).map((p: any) => p.functionCall);
+  if (calls.length) {
+    const results = await Promise.all(calls.map(async (c, i) => ({
+      functionResponse: {
+        ...(c.id ? { id: c.id } : {}),
+        name: c.name,
+        response: c.name !== "get_weather" ? { error: "There is no such tool." }
+          : i >= MAX_LOOKUPS ? { error: `Only ${MAX_LOOKUPS} places can be checked at once.` }
+          : await getWeather(ctx, c.args?.city),
+      },
+    })));
+    // The model's turn goes back exactly as it came: Gemini refuses it without its thoughtSignature.
+    // One round only, so the second request may not call a tool again.
+    resp = await call(env, key, model, {
+      ...request, contents: [...contents, turn, { role: "user", parts: results }], toolConfig: { functionCallingConfig: { mode: "NONE" } },
+    });
+    spent.requests++;
+  }
   const r = parseJson<Partial<LiveReply>>(resp);
   const out: LiveReply = { heard: r.heard ?? "", reply: r.reply ?? "" };
   if (first && r.title) out.title = r.title;

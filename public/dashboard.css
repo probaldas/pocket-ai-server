@@ -163,4 +163,16 @@ td.num,th.num{text-align:right}
 .sheet h3{font-size:1.2rem;margin-bottom:6px}
 .sheet .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
 .sheet input{width:100%;min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--line2);background:rgba(2,6,23,.7);margin-top:10px}
+.sheet .find{display:flex;gap:10px;align-items:center;margin-top:12px}
+.sheet .find input{flex:1;margin-top:0;font-size:16px}
+.sheet .find .btn{min-height:46px}
+.places button{display:block;width:100%;min-height:52px;padding:8px 4px;text-align:left;background:none;border:0;border-top:1px solid var(--line);cursor:pointer}
+.places button:first-child{border-top:0}
+.places button:hover b{color:#c4b5fd}
+.places button:disabled{opacity:.5}
+.places b,.places span{display:block}
+.places b{font-weight:600}
+.places span{color:var(--muted);font-size:13px}
+.fine{margin:10px 0 0;font-size:13px}
+@media(max-width:520px){#loc .dev{flex-wrap:wrap}#loc .t{flex:1 0 60%}#loc .acts{width:100%}#loc .acts .btn{flex:1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

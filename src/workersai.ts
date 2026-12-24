@@ -7,6 +7,7 @@ import { fromBase64, isWav, toBase64 } from "./audio.ts";
 import { livePrompt, type LiveReply, type Transcript } from "./gemini.ts";
 import type { Turn } from "./store.ts";
 import { isNoSpeech } from "./speech.ts";
+import { contextPrompt, type LiveContext } from "./weather.ts";
 
 function ai(env: Env): Ai {
   if (!env.AI) throw new HttpError(503, "no_backup", "The Workers AI backup isn't set up.");
@@ -42,12 +43,13 @@ export async function transcribe(env: Env, wav: Uint8Array, lang?: string): Prom
   return m ? { title: m[1].trim(), original, clean: m[2].trim() || original } : { title: "", original, clean: out || original };
 }
 
-export async function live(env: Env, wav: Uint8Array, history: Turn[], lang?: string): Promise<LiveReply> {
+export async function live(env: Env, wav: Uint8Array, history: Turn[], ctx: LiveContext, lang?: string): Promise<LiveReply> {
   const heard = await stt(env, wav, lang);
   if (!heard) return { heard: "", reply: "Sorry, I didn't catch that." };
   const msgs = history.map((t) => ({ role: t.role === "model" ? "assistant" : "user", content: t.text }));
   msgs.push({ role: "user", content: heard });
-  return { heard, reply: await chat(env, livePrompt(env), msgs) };
+  // The small model isn't reliable with tools, so it gets the date and place but says it can't check the weather.
+  return { heard, reply: await chat(env, livePrompt(env) + contextPrompt(ctx, false), msgs) };
 }
 
 /** Returns audio bytes and their type. Asks for WAV; Aura may still send MP3. */
