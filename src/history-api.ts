@@ -56,7 +56,8 @@ import {
 } from "./tokens.ts";
 import { getGeminiKey, setGeminiKey } from "./store.ts";
 import * as gemini from "./gemini.ts";
-import { expiredPage, historyPage, signInPage, signedOutPage } from "./history-page.ts";
+import { expiredPage, historyPage, noHistoryPage, signInPage } from "./history-page.ts";
+import { historySignInShell, workerName } from "./dashboard-page.ts";
 import * as web from "./web-auth.ts";
 import { locationApi } from "./location.ts";
 
@@ -153,7 +154,7 @@ export async function historyPhone(req: Request, env: Env, url: URL): Promise<Re
   const m = req.method;
 
   if (!h.historyEnabled(env)) {
-    if (p === "/history" && m === "GET") return page(signedOutPage(false), 503);
+    if (p === "/history" && m === "GET") return page(noHistoryPage(), 503);
     throw new HttpError(503, "no_history", "History isn't set up on this Worker.");
   }
 
@@ -169,7 +170,7 @@ export async function historyPhone(req: Request, env: Env, url: URL): Promise<Re
       if (phone) return Response.redirect(`${url.origin}/history`, 303);
       return page(expiredPage(), 410);
     }
-    if (!phone) return page(signedOutPage(true), 401);
+    if (!phone) return page(historySignInShell(workerName(url, env)), 401);
     return page(historyPage());
   }
 

@@ -22,7 +22,7 @@ import * as h from "./history.ts";
 import * as web from "./web-auth.ts";
 import { checkOrigin, keyMatches, page } from "./history-api.ts";
 import { cloudflareConfigured, cloudflareMetrics, geminiEstimates } from "./analytics.ts";
-import { dashboardShell, noDatabasePage, signInShell } from "./dashboard-page.ts";
+import { dashboardShell, noDatabasePage, signInShell, workerName } from "./dashboard-page.ts";
 import { getGeminiKey } from "./store.ts";
 import { listDevices, renameDevice, revokeDeviceById, sha256hex, watchLabel } from "./tokens.ts";
 import { qrSvg } from "./qr.ts";
@@ -42,18 +42,6 @@ async function body<T>(req: Request): Promise<T> {
 
 const browserName = (req: Request) => h.phoneLabel(req.headers.get("user-agent") ?? "");
 const signedIn = (cookie: string) => ({ "set-cookie": h.sessionCookie(cookie) });
-/**
- * Cloudflare doesn't tell a Worker its own name, so it comes from the address:
- * "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. The optional WORKER_NAME var
- * overrides it (handy in `wrangler dev`, where the address is just localhost).
- */
-export const workerName = (url: URL, env: Env) => {
-  if (env.WORKER_NAME) return env.WORKER_NAME;
-  const host = url.hostname;
-  if (host.endsWith(".workers.dev")) return host.split(".")[0];
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return `${env.ASSISTANT_NAME || "Pocket AI"} (local)`;
-  return host;
-};
 
 /** A session made by the browser sign-in has a label like "Mac · Chrome"; the app names its own ("iPhone · Memo"). */
 const BROWSER_LABEL = /^(iPhone|iPad|Android|Mac|Windows|Linux|Browser)( · (Edge|Firefox|Chrome|Safari))?$/;

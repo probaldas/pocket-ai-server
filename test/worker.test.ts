@@ -7,7 +7,7 @@ import worker from "../src/index.ts";
 import { pcmToWav } from "../src/audio.ts";
 import { DatabaseSync } from "node:sqlite";
 import { _resetSchemaCache } from "../src/history.ts";
-import { workerName } from "../src/dashboard-api.ts";
+import { workerName } from "../src/dashboard-page.ts";
 
 // ---------- fakes ----------
 
@@ -477,7 +477,8 @@ test("history: QR sign-in works once, gives a 30-day cookie, and the watch sees 
   assert.match(historyHtml, /<link rel="icon" type="image\/svg\+xml" href="\/icon\.svg">/);
   const signedOut = await call("GET", "/history");
   assert.equal(signedOut.status, 401, "signed-out page");
-  assert.match(await signedOut.text(), /<a href="\/">Sign in on the dashboard<\/a>/);
+  assert.match(await signedOut.text(), /data-page="signin"[^>]* data-next="\/history">/, "Memo, watch code or key, then back to the history");
+  assert.match(await (await call("GET", "/")).text(), /data-page="signin"[^>]* data-next="\/">/);
 
   const s = await j(await call("GET", "/v1/history/settings", { token }));
   assert.equal(s.phones.length, 1);

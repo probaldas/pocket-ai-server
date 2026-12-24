@@ -170,11 +170,14 @@ function signInPage() {
   const params = new URLSearchParams(location.search);
   let tab = params.get("c") ? "watch" : "memo";
   let poll = null;
+  // Where to go once signed in: "/" or, when /history showed this page, "/history".
+  const next = document.body.dataset.next || "/";
+  const forHistory = next === "/history";
   const stopPoll = () => { clearTimeout(poll); poll = null; };
 
   const shell = (inner) => `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="pill"><span class="dot"></span>${esc(WORKER)} · online</span></nav>
-<div class="signin"><h1>Sign in to <span class="serif grad">${esc(WORKER)}</span></h1>
-<p class="lede" style="margin-inline:auto">Approve this browser from a device that's already yours. Nothing on this page works without it.</p>
+<div class="signin"><h1>Sign in to <span class="serif grad">${forHistory ? "your history" : esc(WORKER)}</span></h1>
+<p class="lede" style="margin-inline:auto">Approve this browser from a device that's already yours. ${forHistory ? "You'll see the history from all your devices." : "Nothing on this page works without it."}</p>
 <div class="card beam">${inner}</div></div><p class="foot">Pocket AI Server · open source, running in your own Cloudflare account</p></div>`;
 
   const tabs = () => `<div class="tabs" role="tablist">
@@ -200,7 +203,7 @@ function signInPage() {
       app.innerHTML = shell(`${tabs()}<ol class="steps"><li><span>On the watch, open <b>AI › Web sign-in</b></span></li>
 <li><span>On a phone, scan the QR it shows. On a computer, type the code below it.</span></li></ol>
 <div class="field"><input id="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="Code from the watch" value="${esc(params.get("c") || "")}"><button class="btn primary" id="go">Sign in</button></div>
-<div class="msg" id="msg">The code works once, for 5 minutes.</div><div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
+<div class="msg" id="msg">The code works once, for 5 minutes.</div>${forHistory ? `<p class="muted">On your phone, you can also open <b>AI › Recent › All on phone</b> on the watch and scan its QR. That shows only that watch's history.</p>` : ""}<div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
       $("#go").onclick = () => submit({ code: $("#code").value });
       $("#code").onkeydown = (e) => { if (e.key === "Enter") $("#go").click(); };
       if (params.get("c")) { history.replaceState(null, "", "/"); submit({ code: params.get("c") }); }
@@ -226,7 +229,7 @@ function signInPage() {
         if (Date.now() > until) return expired("This code expired.");
         try {
           const p = await api("/memo/poll", { id: r.id, secret: r.secret });
-          if (p.status === "approved") { msg.className = "msg ok"; msg.textContent = "Approved. Opening your dashboard…"; location.replace("/"); return; }
+          if (p.status === "approved") { msg.className = "msg ok"; msg.textContent = `Approved. Opening your ${forHistory ? "history" : "dashboard"}…`; location.replace(next); return; }
           if (p.status === "declined") return expired("Memo declined this sign-in.");
           if (p.status === "expired") return expired("This code expired.");
         } catch { /* network blip: keep waiting */ }
@@ -244,7 +247,7 @@ function signInPage() {
   async function submit(body) {
     const msg = $("#msg"), go = $("#go");
     go.disabled = true; msg.className = "msg"; msg.textContent = "Checking…";
-    try { await api("/signin", body); msg.className = "msg ok"; msg.textContent = "Signed in."; location.replace("/"); }
+    try { await api("/signin", body); msg.className = "msg ok"; msg.textContent = "Signed in."; location.replace(next); }
     catch (e) { msg.className = "msg err"; msg.textContent = e.message; go.disabled = false; }
   }
   draw();

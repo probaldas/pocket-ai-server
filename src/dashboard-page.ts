@@ -1,9 +1,24 @@
 // HTML shells for the dashboard at `/`. public/dashboard.js draws the page from
 // /dashboard/api/*; styles are public/dashboard.css (the Slopstrap look Memo uses).
 
+import type { Env } from "./env.ts";
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function shell(title: string, page: "signin" | "dash" | "none", worker: string, body = ""): string {
+/**
+ * Cloudflare doesn't tell a Worker its own name, so it comes from the address:
+ * "dasorb.someone.workers.dev" -> "dasorb"; a custom domain shows whole. The optional WORKER_NAME var
+ * overrides it (handy in `wrangler dev`, where the address is just localhost).
+ */
+export const workerName = (url: URL, env: Env) => {
+  if (env.WORKER_NAME) return env.WORKER_NAME;
+  const host = url.hostname;
+  if (host.endsWith(".workers.dev")) return host.split(".")[0];
+  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return `${env.ASSISTANT_NAME || "Pocket AI"} (local)`;
+  return host;
+};
+
+function shell(title: string, page: "signin" | "dash" | "none", worker: string, body = "", next = "/"): string {
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -14,8 +29,11 @@ function shell(title: string, page: "signin" | "dash" | "none", worker: string, 
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/dashboard.css">
-</head><body data-page="${page}" data-worker="${esc(worker)}"><main id="app">${body}</main>${page === "none" ? "" : `<script src="/dashboard.js" defer></script>`}</body></html>`;
+</head><body data-page="${page}" data-worker="${esc(worker)}" data-next="${next}"><main id="app">${body}</main>${page === "none" ? "" : `<script src="/dashboard.js" defer></script>`}</body></html>`;
 }
+
+/** Signed-out /history: the same sign-in, which then opens the history instead of the dashboard. */
+export const historySignInShell = (worker: string) => shell("Sign in · AI history", "signin", worker, "", "/history");
 
 /** Not signed in: sign in with Memo, the watch or the Gemini key. */
 export const signInShell = (worker: string) => shell(`Sign in · ${worker}`, "signin", worker);

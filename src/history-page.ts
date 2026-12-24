@@ -47,17 +47,12 @@ export function expiredPage(): string {
   return shell("AI history", `${top}<div class="gate"><div class="ibox">${WATCH_ICON}</div>
 <h1>This code was <span class="serif grad">already used</span></h1>
 <p class="lede">Each watch QR works once, for 5 minutes. Show a new one on your watch:</p>
-${stepsCard()}</div>`);
+${stepsCard()}
+<p class="foot2">No watch nearby? <a href="/history">Sign in another way</a></p></div>`);
 }
 
-export function signedOutPage(enabled: boolean): string {
-  if (!enabled) {
-    return shell("AI history", `${top}<div class="gate"><h1>History isn't <span class="serif grad">set up</span></h1>
+/** No D1. (Signed out with D1: historySignInShell in dashboard-page.ts.) */
+export function noHistoryPage(): string {
+  return shell("AI history", `${top}<div class="gate"><h1>History isn't <span class="serif grad">set up</span></h1>
 <p class="lede">This Worker has no history database yet. See the README, History section.</p></div>`);
-  }
-  return shell("AI history", `${top}<div class="gate"><div class="ibox">${WATCH_ICON}</div>
-<h1>Sign in from your <span class="serif grad">watch</span></h1>
-<p class="lede">Your history is private. To open it on your phone:</p>
-${stepsCard()}
-<p class="foot2">On a computer, or without a watch? <a href="/">Sign in on the dashboard</a>, then come back here.</p></div>`);
 }

@@ -189,6 +189,9 @@ the QR code it shows. The code works once, for 5 minutes, and signs that browser
   (like `K7QM-4TZP`) on a computer. It works once, for 5 minutes.
 - **Your Gemini key**: the way back in if no watch or Memo is signed in any more.
 
+The history page (`/history`) offers the same three when you're signed out, then shows
+the history from all your devices.
+
 ## Features
 
 ### Transcribe
