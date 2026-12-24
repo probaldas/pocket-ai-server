@@ -5,6 +5,10 @@
 .iconbtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;border:1px solid var(--line2);background:rgba(30,41,59,.55);color:var(--fg)}
 .iconbtn:hover{border-color:rgba(168,85,247,.5)}
 .iconbtn svg{width:20px;height:20px}
+.top .logo,.top .backlink,.topr .iconbtn{flex:none;white-space:nowrap}
+.topr{min-width:0}
+.topr .pill{min-width:0;white-space:nowrap;overflow:hidden}
+@media (max-width:389px){.top{gap:8px}.topr{gap:6px}.topr .pill{padding:6px 10px;font-size:12px}.topr .pill .dot{display:none}}
 .iconbtn.out{cursor:pointer;font:inherit;padding:0}
 .iconbtn.out span{display:none}
 @media (min-width:600px){.iconbtn.out{width:auto;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:14px;font-weight:500}.iconbtn.out span{display:inline}}
