@@ -81,18 +81,18 @@ function hl(text, q) {
 // ---------------- icons (from the mockups) ----------------
 
 const IC = {
-  live: `<svg viewBox="0 0 24 24"><g stroke="#1a0a00" stroke-width="2.4" stroke-linecap="round"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></g></svg>`,
-  tr: `<svg viewBox="0 0 24 24" fill="none" stroke="#001a26" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 14.5h6M9 18h4"/></svg>`,
+  live: `<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></g></svg>`,
+  tr: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 14.5h6M9 18h4"/></svg>`,
   gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke-linecap="round"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>`,
-  tick: `<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
+  tick: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>`,
   share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M6 11H5v10h14V11h-1"/></svg>`,
   export: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/></svg>`,
 };
 const kindIcon = (k, big) => `<span class="kind ${k === "live" ? "live" : "tr"}${big ? " big" : ""}">${k === "live" ? IC.live : IC.tr}</span>`;
-const pill = (label) => `<div class="pill"><b></b>${esc(label || "Watch")}</div>`;
+const pill = (label) => `<span class="pill"><span class="dot"></span>${esc(label || "Watch")}</span>`;
 
 // ---------------- export formats ----------------
 
@@ -234,7 +234,7 @@ function renderList() {
     head = `<div class="top"><button class="link big" data-act="cancel">Cancel</button><b class="selcount">${list.sel.size} selected</b><button class="link big" data-act="all">All</button></div>`;
   } else {
     head = `<div class="top"><div class="logo"><i></i>Pocket AI</div><div class="topr">${pill(list.device)}<a class="iconbtn" href="#/settings" aria-label="Settings">${IC.gear}</a></div></div>`;
-    if (!searching) head += `<div class="eyebrow">AI history</div><h1>Everything you <em>asked.</em></h1>`;
+    if (!searching) head += `<h1>Everything you <span class="serif grad">asked</span></h1>`;
   }
   const search = `<div class="search">${IC.search}<input type="search" enterkeyhint="search" placeholder="Search everything" value="${esc(list.q)}" autocomplete="off">${searching ? `<button data-act="clear">Cancel</button>` : ""}</div>`;
   const chips = `<div class="chips">${chip("", "All", c.all)}${chip("live", "Live", c.live)}${chip("transcribe", "Transcribe", c.transcribe)}</div>`;
@@ -328,9 +328,9 @@ async function showItem(id) {
         + `<article class="prose">${paras(view === "clean" ? it.clean : it.original)}</article>`;
     }
     app.innerHTML = `<div class="top"><a class="backlink" href="#/"><span class="back">‹</span>History</a>${pill(it.device)}</div>
-<div class="detailhead">${kindIcon(it.kind, true)}<div><h2>${esc(it.title)}</h2><p>${esc(meta)}</p></div></div>
+<div class="narrow detail"><div class="detailhead">${kindIcon(it.kind, true)}<div><h2>${esc(it.title)}</h2><p>${esc(meta)}</p></div></div>
 ${content}
-<div class="rename">Title made by ${who(it)} · <button class="link" data-act="rename">Rename</button></div>
+<div class="rename">Title made by ${who(it)} · <button class="link" data-act="rename">Rename</button></div></div>
 <nav class="actions"><button data-act="copy">${IC.copy}<span>Copy</span></button><button data-act="share">${IC.share}<span>Share</span></button><button data-act="export">${IC.export}<span>Export</span></button><button class="del" data-act="delete">${IC.trash}<span>Delete</span></button></nav>`;
     $$("[data-v]").forEach((b) => (b.onclick = () => { view = b.dataset.v; draw(); }));
     const text = () => it.kind === "live" ? asText([it], false) : (view === "clean" ? it.clean : it.original);
@@ -365,7 +365,7 @@ async function showSettings() {
     const fmtDate = (ms) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
     const phones = s.phones.map((p) => `<div class="srow"><div><b>${esc(p.label)}</b><span>${p.self ? `Until ${fmtDate(p.expires)} · this browser` : `Last seen ${fmtDate(p.seen)}`}</span></div><button class="link" data-out="${esc(p.id)}">Sign out</button></div>`).join("");
     app.innerHTML = `<div class="top"><a class="backlink" href="#/"><span class="back">‹</span>History</a>${pill(s.device)}</div>
-<div class="eyebrow">Settings</div><h1>Your <em>history.</em></h1>
+<div class="narrow"><h1>History <span class="serif grad">settings</span></h1>
 <div class="group-card">
 <div class="srow"><div><b>Save history</b><span>Live chats and transcripts are kept on your Worker</span></div><button class="toggle${s.save ? " on" : ""}" data-act="save" aria-label="Save history"></button></div>
 <div class="srow col"><div><b>Auto-delete</b><span>Older items are removed every night</span></div>
@@ -377,7 +377,7 @@ async function showSettings() {
 <button class="srow sbtn" data-act="export"><div><b>Export everything</b><span>${s.total} item${s.total === 1 ? "" : "s"} as Markdown, text or JSON</span></div><span class="chev">›</span></button>
 <button class="srow sbtn" data-act="wipe"><div><b class="red">Delete all history</b><span>From the Worker and the watch</span></div></button>
 </div>
-<p class="foot2">Stored in your own Cloudflare account. Only phones signed in from your watch can see it.</p>`;
+<p class="foot2">Stored in your own Cloudflare account. Only phones signed in from your watch can see it.</p></div>`;
     $('[data-act="save"]').onclick = async () => { try { s = { ...s, ...(await api("/settings", { save: !s.save })) }; draw(); } catch (e) { toast(e.message); } };
     $$("[data-keep]").forEach((b) => (b.onclick = async () => {
       try { s = { ...s, ...(await api("/settings", { keep_days: Number(b.dataset.keep) })) }; list.loaded = false; draw(); } catch (e) { toast(e.message); }
@@ -430,5 +430,5 @@ async function signIn() {
   }
 }
 
-if (document.body.classList.contains("signin")) signIn();
+if (document.body.classList.contains("signing-in")) signIn();
 else { window.addEventListener("hashchange", route); route(); }

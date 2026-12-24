@@ -460,7 +460,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
 | `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
 | `src/qr.ts` | QR codes as SVG (uqr). |
-| `public/` | Styles (`dashboard.css` for the dashboard and setup page, `phone.css` and `history.css` for the history page), the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
+| `public/` | Styles (`dashboard.css` for every page, plus `history.css`), the history and dashboard scripts, and the fonts (Inter, Instrument Serif; both OFL). |
 | `scripts/setup.mjs`, `scripts/setup-lib.mjs` | `npm run setup`. |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
@@ -468,7 +468,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 ## License
 
 [MIT](LICENSE). The fonts in `public/` are under the
-[SIL Open Font License 1.1](https://openfontlicense.org): Urbanist by the Urbanist Project Authors,
-Inter by the Inter Project Authors, and Instrument Serif by the Instrument Serif Project Authors.
-The dashboard's look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
+[SIL Open Font License 1.1](https://openfontlicense.org): Inter by the Inter Project Authors, and
+Instrument Serif by the Instrument Serif Project Authors.
+The pages' look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
 QR codes are drawn with [uqr](https://github.com/unjs/uqr) (MIT).
