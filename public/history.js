@@ -83,7 +83,8 @@ function hl(text, q) {
 const IC = {
   live: `<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></g></svg>`,
   tr: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 14.5h6M9 18h4"/></svg>`,
-  gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke-linecap="round"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M10.2 5.2L10.5 2.5L13.5 2.5L13.8 5.2L15.5 5.9L17.6 4.2L19.8 6.4L18.1 8.5L18.8 10.2L21.5 10.5L21.5 13.5L18.8 13.8L18.1 15.5L19.8 17.6L17.6 19.8L15.5 18.1L13.8 18.8L13.5 21.5L10.5 21.5L10.2 18.8L8.5 18.1L6.4 19.8L4.2 17.6L5.9 15.5L5.2 13.8L2.5 13.5L2.5 10.5L5.2 10.2L5.9 8.5L4.2 6.4L6.4 4.2L8.5 5.9Z"/><circle cx="12" cy="12" r="2.8"/></svg>`,
+  out: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>`,
   tick: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>`,
@@ -93,6 +94,12 @@ const IC = {
 };
 const kindIcon = (k, big) => `<span class="kind ${k === "live" ? "live" : "tr"}${big ? " big" : ""}">${k === "live" ? IC.live : IC.tr}</span>`;
 const pill = (label) => `<span class="pill"><span class="dot"></span>${esc(label || "Watch")}</span>`;
+const signOutButton = `<button class="iconbtn out" data-signout aria-label="Sign out" title="Sign out">${IC.out}<span>Sign out</span></button>`;
+/** Ends this browser's session. The dashboard uses the same one, so it's signed out there too. */
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest?.("[data-signout]")) return;
+  try { await api("/signout", {}); location.replace("/history"); } catch (err) { toast(err.message); }
+});
 
 // ---------------- export formats ----------------
 
@@ -233,7 +240,7 @@ function renderList() {
   if (list.selecting) {
     head = `<div class="top"><button class="link big" data-act="cancel">Cancel</button><b class="selcount">${list.sel.size} selected</b><button class="link big" data-act="all">All</button></div>`;
   } else {
-    head = `<div class="top"><div class="logo"><i></i>Pocket AI</div><div class="topr">${pill(list.device)}<a class="iconbtn" href="#/settings" aria-label="Settings">${IC.gear}</a></div></div>`;
+    head = `<div class="top"><div class="logo"><i></i>Pocket AI</div><div class="topr">${pill(list.device)}<a class="iconbtn" href="#/settings" aria-label="Settings" title="Settings">${IC.gear}</a>${signOutButton}</div></div>`;
     if (!searching) head += `<h1>Everything you <span class="serif grad">asked</span></h1>`;
   }
   const search = `<div class="search">${IC.search}<input type="search" enterkeyhint="search" placeholder="Search everything" value="${esc(list.q)}" autocomplete="off">${searching ? `<button data-act="clear">Cancel</button>` : ""}</div>`;
@@ -364,7 +371,7 @@ async function showSettings() {
     const keep = [[0, "Never"], [7, "7 days"], [30, "30 days"], [90, "90 days"]];
     const fmtDate = (ms) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
     const phones = s.phones.map((p) => `<div class="srow"><div><b>${esc(p.label)}</b><span>${p.self ? `Until ${fmtDate(p.expires)} · this browser` : `Last seen ${fmtDate(p.seen)}`}</span></div><button class="link" data-out="${esc(p.id)}">Sign out</button></div>`).join("");
-    app.innerHTML = `<div class="top"><a class="backlink" href="#/"><span class="back">‹</span>History</a>${pill(s.device)}</div>
+    app.innerHTML = `<div class="top"><a class="backlink" href="#/"><span class="back">‹</span>History</a><div class="topr">${pill(s.device)}${signOutButton}</div></div>
 <div class="narrow"><h1>History <span class="serif grad">settings</span></h1>
 <div class="group-card">
 <div class="srow"><div><b>Save history</b><span>Live chats and transcripts are kept on your Worker</span></div><button class="toggle${s.save ? " on" : ""}" data-act="save" aria-label="Save history"></button></div>

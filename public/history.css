@@ -5,6 +5,9 @@
 .iconbtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;border:1px solid var(--line2);background:rgba(30,41,59,.55);color:var(--fg)}
 .iconbtn:hover{border-color:rgba(168,85,247,.5)}
 .iconbtn svg{width:20px;height:20px}
+.iconbtn.out{cursor:pointer;font:inherit;padding:0}
+.iconbtn.out span{display:none}
+@media (min-width:600px){.iconbtn.out{width:auto;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:14px;font-weight:500}.iconbtn.out span{display:inline}}
 .link{background:none;border:0;color:#c4b5fd;font-weight:600;font-size:14px;padding:6px 0;cursor:pointer}
 .link.big{font-size:16px;min-width:64px;text-align:left}.link.big:last-child{text-align:right}
 .selcount{font-weight:600}
