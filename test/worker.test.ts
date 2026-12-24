@@ -475,7 +475,9 @@ test("history: QR sign-in works once, gives a 30-day cookie, and the watch sees 
   const historyHtml = await pageRes.text();
   assert.match(historyHtml, /history\.js/);
   assert.match(historyHtml, /<link rel="icon" type="image\/svg\+xml" href="\/icon\.svg">/);
-  assert.equal((await call("GET", "/history")).status, 401, "signed-out page");
+  const signedOut = await call("GET", "/history");
+  assert.equal(signedOut.status, 401, "signed-out page");
+  assert.match(await signedOut.text(), /<a href="\/">Sign in on the dashboard<\/a>/);
 
   const s = await j(await call("GET", "/v1/history/settings", { token }));
   assert.equal(s.phones.length, 1);

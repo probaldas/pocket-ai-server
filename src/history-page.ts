@@ -57,6 +57,7 @@ export function signedOutPage(enabled: boolean): string {
   }
   return shell("AI history", `${top}<div class="gate"><div class="ibox">${WATCH_ICON}</div>
 <h1>Sign in from your <span class="serif grad">watch</span></h1>
-<p class="lede">Your history is private to your watch. To open it on this phone:</p>
-${stepsCard()}</div>`);
+<p class="lede">Your history is private. To open it on your phone:</p>
+${stepsCard()}
+<p class="foot2">On a computer, or without a watch? <a href="/">Sign in on the dashboard</a>, then come back here.</p></div>`);
 }

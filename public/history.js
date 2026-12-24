@@ -372,12 +372,12 @@ async function showSettings() {
 <div class="seg small">${keep.map(([d, l]) => `<button class="${s.keep_days === d ? "on" : ""}" data-keep="${d}">${l}</button>`).join("")}</div></div>
 </div>
 <h3 class="cap2">Signed in</h3>
-<div class="group-card">${phones || `<div class="srow"><span>No phones</span></div>`}</div>
+<div class="group-card">${phones || `<div class="srow"><span>No browsers</span></div>`}</div>
 <div class="group-card">
 <button class="srow sbtn" data-act="export"><div><b>Export everything</b><span>${s.total} item${s.total === 1 ? "" : "s"} as Markdown, text or JSON</span></div><span class="chev">›</span></button>
 <button class="srow sbtn" data-act="wipe"><div><b class="red">Delete all history</b><span>From the Worker and the watch</span></div></button>
 </div>
-<p class="foot2">Stored in your own Cloudflare account. Only phones signed in from your watch can see it.</p></div>`;
+<p class="foot2">Stored in your own Cloudflare account. Only devices and browsers you sign in can see it.</p></div>`;
     $('[data-act="save"]').onclick = async () => { try { s = { ...s, ...(await api("/settings", { save: !s.save })) }; draw(); } catch (e) { toast(e.message); } };
     $$("[data-keep]").forEach((b) => (b.onclick = async () => {
       try { s = { ...s, ...(await api("/settings", { keep_days: Number(b.dataset.keep) })) }; list.loaded = false; draw(); } catch (e) { toast(e.message); }
