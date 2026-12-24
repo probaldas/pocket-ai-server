@@ -185,8 +185,9 @@ the QR code it shows. The code works once, for 5 minutes, and signs that browser
 - **Memo**: the page shows a QR code and a two-digit number. In Memo, open **Settings › Sign in a
   browser**, scan the code, and tap the same number. The number check means a QR someone else made
   can't be approved by mistake.
-- **The watch**: open **AI › Web sign-in**. Scan its QR code with a phone, or type the code under it
-  (like `K7QM-4TZP`) on a computer. It works once, for 5 minutes.
+- **The watch**: open **AI › Configure › Web sign-in**. On a computer, open your Worker's address,
+  choose **Watch** and type the code (like `K7QM-4TZP`). On a phone, scan the QR code under it. The
+  code works once, for 5 minutes, and the browser stays signed in for 30 days.
 - **Your Gemini key**: the way back in if no watch or Memo is signed in any more.
 
 The history page (`/history`) offers the same three when you're signed out, then shows

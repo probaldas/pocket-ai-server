@@ -1,7 +1,7 @@
 // Dashboard sign-in. The dashboard at `/` is for the Worker's owner, so a browser
 // gets in only with something the owner already has:
 //
-//   1. The watch: AI › Web sign-in shows a QR and a code like "K7QM-4TZP".
+//   1. The watch: AI › Configure › Web sign-in shows a QR and a code like "K7QM-4TZP".
 //      A phone scans the QR (opens /?c=…); on a computer you type the code.
 //   2. Memo: the browser shows a QR; Memo scans it, the person picks the number
 //      the browser shows (so a QR someone else made can't be approved by mistake),
