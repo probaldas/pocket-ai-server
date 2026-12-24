@@ -174,5 +174,16 @@ td.num,th.num{text-align:right}
 .places b{font-weight:600}
 .places span{color:var(--muted);font-size:13px}
 .fine{margin:10px 0 0;font-size:13px}
+
+/* setup page (/s/<code>) */
+.setup .lede{margin-inline:auto}
+.setup .card+.card{margin-top:16px}
+.setup .btn.wide{width:100%;margin-top:14px}
+.setup .field .btn{flex:none}
+.setup .flat{margin:0}
+.setup #city{font-family:var(--sans)}
+.setup .fine{margin-top:14px}
+.ibox.ok{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.32);box-shadow:none;color:#6ee7b7}
+[hidden]{display:none!important}
 @media(max-width:520px){#loc .dev{flex-wrap:wrap}#loc .t{flex:1 0 60%}#loc .acts{width:100%}#loc .acts .btn{flex:1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -460,7 +460,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
 | `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
 | `src/qr.ts` | QR codes as SVG (uqr). |
-| `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
+| `public/` | Styles (`dashboard.css` for the dashboard and setup page, `phone.css` and `history.css` for the history page), the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
 | `scripts/setup.mjs`, `scripts/setup-lib.mjs` | `npm run setup`. |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
