@@ -1367,10 +1367,13 @@ const LOC = "/history/api/location";
 const DEVICE_PLACE = { name: "Paris", region: "Île-de-France", country: "France", country_code: "fr", latitude: 48.85661, longitude: 2.35222, timezone: "Europe/Paris" };
 const saveLondon = async (token: string) => assert.equal((await call("POST", LOC, { token, json: { place_id: LONDON.id } })).status, 200);
 
-const askTool = (city?: string) => ({ parts: [{ functionCall: { name: "get_weather", args: city ? { city } : {}, id: "call_1" }, thoughtSignature: "sig-abc" }] });
-const answer = (reply: string, heard = "Will I need an umbrella tomorrow?") => ({ parts: [{ text: JSON.stringify({ heard, reply, title: "Umbrella" }), thoughtSignature: "sig-def" }] });
+const needsWeather = (city?: string, heard = "Will I need an umbrella tomorrow?") =>
+  ({ parts: [{ text: JSON.stringify({ heard, needs_weather: true, ...(city ? { city } : {}), reply: "", title: "Umbrella" }) }] });
+const answer = (reply: string) => ({ parts: [{ text: JSON.stringify({ reply }) }] });
+const plain = (reply: string, heard: string) => ({ parts: [{ text: JSON.stringify({ heard, needs_weather: false, city: "", reply, title: "Chat" }) }] });
 const systemOf = (n = -1) => geminiCalls.at(n)!.body.systemInstruction.parts[0].text as string;
-const toolResult = () => geminiCalls.at(-1)!.body.contents.at(-1).parts[0].functionResponse.response;
+/** The lookup in the last request, which Gemini words the answer from. */
+const lookup = () => JSON.parse(/\(Weather lookup: (.*)\)$/s.exec(geminiCalls.at(-1)!.body.contents.at(-1).parts[0].text)![1]);
 
 test("location: nothing saved is 200 with null, not 404", async () => {
   const r = await call("GET", LOC, { token: await owner() });
@@ -1507,10 +1510,10 @@ test("setup page: a good key may save a location once; the 6-digit code alone ma
   assert.equal((await j(await call("POST", `/s/${next.code}`, { json: { key: GOOD_KEY } }))).location_grant, undefined);
 });
 
-test("live: no tool call is one request, with the date, time and place but no coordinates", async () => {
+test("live: a question that needs no weather is one request, with the date, time and place but no coordinates", async () => {
   const token = await owner();
   await saveLondon(token);
-  geminiTurns = [answer("It's Thursday.", "What day is it?")];
+  geminiTurns = [plain("It's Thursday.", "What day is it?")];
   const r = await j(await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token }));
   assert.deepEqual(Object.keys(r).sort(), ["heard", "history_id", "provider", "reply"]);
   assert.equal(geminiCalls.length, 1);
@@ -1518,15 +1521,14 @@ test("live: no tool call is one request, with the date, time and place but no co
   const today = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format();
   assert.ok(systemOf().includes(today) && systemOf().includes("Europe/London"), systemOf());
   assert.ok(!/51\.5|-0\.1/.test(JSON.stringify(geminiCalls.at(-1)!.body)));
-  assert.equal(geminiCalls[0].body.tools[0].functionDeclarations[0].name, "get_weather");
   assert.equal((await j(await call("GET", "/v1/status", { token }))).usage.lite, 1);
   assert.equal(meteoCalls.filter((u) => u.pathname === "/v1/forecast").length, 0);
 });
 
-test("live: a weather question runs get_weather for the saved location, and counts two requests in one KV write", async () => {
+test("live: a weather question looks up the saved location, and counts two requests in one KV write", async () => {
   const token = await owner();
   await saveLondon(token);
-  geminiTurns = [askTool(), answer("Yes, rain is likely tomorrow.")];
+  geminiTurns = [needsWeather(), answer("Yes, rain is likely tomorrow.")];
   let writes = 0;
   const put = env.KV.put.bind(env.KV);
   env.KV.put = (...a: any[]) => { writes++; return (put as any)(...a); };
@@ -1536,25 +1538,25 @@ test("live: a weather question runs get_weather for the saved location, and coun
   assert.equal(writes, 1);
   assert.deepEqual({ ...r, history_id: "" }, { heard: "Will I need an umbrella tomorrow?", reply: "Yes, rain is likely tomorrow.", provider: "gemini", history_id: "" });
   assert.equal((await j(await call("GET", "/v1/status", { token }))).usage.lite, 2);
-  // Gemini's turn goes back untouched, then the result, with no second tool round.
-  const { contents, toolConfig } = geminiCalls[1].body;
-  assert.deepEqual(contents.at(-2), { role: "model", ...askTool() });
-  assert.equal(contents.at(-1).parts[0].functionResponse.id, "call_1");
-  assert.equal(toolConfig.functionCallingConfig.mode, "NONE");
-  assert.ok(contents.at(-3).parts[0].inlineData, "the audio is still there, so heard stays exact");
-  const result = toolResult();
+  // The second request words the answer from text: heard comes from the first one, which had the audio.
+  const second = geminiCalls[1].body;
+  assert.equal(second.contents.length, 1);
+  assert.match(second.contents[0].parts[0].text, /^Will I need an umbrella tomorrow\?\n/);
+  assert.deepEqual(second.generationConfig.responseSchema.required, ["reply"]);
+  assert.match(systemOf(), /Never make up a forecast/);
+  const result = lookup();
   assert.equal(result.place, "London, England, United Kingdom");
   assert.deepEqual(result.current, { conditions: "overcast", temperature: "13°C", feels_like: "0°C", wind: "15 mph" });
   assert.deepEqual(result.daily, [
-    { date: "2026-12-24", weekday: "Thursday", high: "14°C", low: "10°C", rain_chance: "8%", conditions: "light drizzle" },
-    { date: "2026-12-25", weekday: "Friday", high: "14°C", low: "13°C", conditions: "rain" },
+    { date: "2026-12-24", day: "today", weekday: "Thursday", high: "14°C", low: "10°C", rain_chance: "8%", conditions: "light drizzle" },
+    { date: "2026-12-25", day: "tomorrow", weekday: "Friday", high: "14°C", low: "13°C", conditions: "rain" },
   ]);
   const q = meteoCalls.at(-1)!.searchParams;
   assert.deepEqual([q.get("latitude"), q.get("longitude"), q.get("forecast_days"), q.get("temperature_unit"), q.get("wind_speed_unit")], ["51.5", "-0.1", "7", "celsius", "mph"]);
-  // History keeps the words, and the next question sees the chat but not the tool round.
+  // History keeps the words, and the next question sees the chat but not the forecast.
   const item = await j(await call("GET", `/history/api/items/${r.history_id}`, { token }));
   assert.deepEqual(item.chat, [{ q: r.heard, a: r.reply }]);
-  geminiTurns = [askTool(), answer("Dry on Saturday.")];
+  geminiTurns = [needsWeather(), answer("Dry on Saturday.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
   assert.equal(geminiCalls[2].body.contents.length, 3);
   assert.equal(meteoCalls.filter((u) => u.pathname === "/v1/forecast").length, 1, "the forecast is reused for 10 minutes");
@@ -1562,39 +1564,42 @@ test("live: a weather question runs get_weather for the saved location, and coun
 
 test("live: a named city works with nothing saved, and picks the right one", async () => {
   const token = await owner();
-  geminiTurns = [askTool("Tokyo"), answer("Overcast in Tokyo.")];
+  geminiTurns = [needsWeather("Tokyo"), answer("Overcast in Tokyo.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
-  assert.equal(toolResult().place, "Tokyo, Japan");
+  assert.equal(lookup().place, "Tokyo, Japan");
   assert.deepEqual([meteoCalls.at(-1)!.searchParams.get("latitude"), meteoCalls.at(-1)!.searchParams.get("longitude")], ["35.7", "139.7"]);
-  geminiTurns = [askTool("Portland, Maine"), answer("Cold.")];
+  geminiTurns = [needsWeather("Portland, Maine"), answer("Cold.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
-  assert.equal(toolResult().place, "Portland, Maine, United States");
-  assert.match(toolResult().current.temperature, /°F$/, "with nothing saved, the city's own units");
+  assert.equal(lookup().place, "Portland, Maine, United States");
+  assert.match(lookup().current.temperature, /°F$/, "with nothing saved, the city's own units");
   assert.equal(await env.KV.get("cfg:location"), null, "asking about a city doesn't save it");
   // With a saved home, its units are used abroad too, and its name means that place.
   await call("POST", LOC, { token, json: { place_id: PORTLAND_ME.id } });
-  geminiTurns = [askTool("Tokyo"), answer("Overcast.")];
+  geminiTurns = [needsWeather("Tokyo"), answer("Overcast.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
-  assert.match(toolResult().current.temperature, /°F$/);
-  geminiTurns = [askTool("Portland"), answer("Cold.")];
+  assert.match(lookup().current.temperature, /°F$/);
+  geminiTurns = [needsWeather("Portland"), answer("Cold.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
-  assert.equal(toolResult().place, "Portland, Maine, United States");
-  geminiTurns = [askTool("Qwertyville"), answer("Which city?")];
+  assert.equal(lookup().place, "Portland, Maine, United States");
+  geminiTurns = [needsWeather("Qwertyville"), answer("Which city?")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
-  assert.match(toolResult().error, /No city with that name/);
+  assert.match(lookup().error, /No city with that name/);
 });
 
 test("live: with nothing saved, Gemini is told so, and gets the time zone Cloudflare guesses", async () => {
   const token = await owner();
-  geminiTurns = [askTool(), answer("Which city?")];
+  geminiTurns = [needsWeather("Kolkata"), answer("Which city?")]; // a city nobody said, from the time zone
   const req = new Request(`${ORIGIN}/v1/live`, { method: "POST", headers: { "content-type": "audio/wav", authorization: `Bearer ${token}` }, body: wav() });
   Object.defineProperty(req, "cf", { value: { timezone: "Asia/Kolkata", city: "Mumbai", latitude: "19.07" } });
   assert.equal((await worker.fetch(req, env)).status, 200);
   assert.match(systemOf(), /You don't know the user's location/);
   assert.match(systemOf(), /Asia\/Kolkata time/);
   assert.ok(!JSON.stringify(geminiCalls.at(-1)!.body).includes("Mumbai"));
-  assert.match(toolResult().error, /Ask the user which city/);
+  assert.match(lookup().error, /Ask the user which city/);
   assert.equal(meteoCalls.length, 0);
+  geminiTurns = [plain("Which city?", "Will it rain?")];
+  await call("POST", "/v1/live?new=1", { body: wav(), type: "audio/wav", token });
+  assert.match(systemOf(), /ask which city in reply/);
   assert.ok(![...env.KV.m.values()].some((e: any) => e.v.includes("Kolkata")), "the guess isn't stored");
 });
 
@@ -1603,11 +1608,11 @@ test("live: with Open-Meteo down, Gemini gets the failure and the answer is stil
   await saveLondon(token);
   for (const mode of ["down", "timeout"] as const) {
     meteoMode = mode;
-    geminiTurns = [askTool(), answer("I couldn't check the weather.")];
+    geminiTurns = [needsWeather(), answer("I couldn't check the weather.")];
     const r = await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
     assert.equal(r.status, 200);
-    assert.deepEqual(Object.keys(toolResult()), ["error"]);
-    assert.match(systemOf(), /Never make up a forecast/);
+    assert.deepEqual(Object.keys(lookup()), ["error"]);
+    assert.match(systemOf(), /If the lookup has an error/);
   }
 });
 
@@ -1621,12 +1626,14 @@ test("live: the backup gets the date and place, and is told it can't check the w
   assert.equal(r.provider, "workers-ai");
   assert.match(system, /near "London, England, United Kingdom"/);
   assert.match(system, /You can't check the weather right now/);
-  assert.doesNotMatch(system, /get_weather/);
   let usage = (await j(await call("GET", "/v1/status", { token }))).usage;
   assert.deepEqual([usage.lite, usage.backup], [0, 1]);
-  // The first request got through and the second ran out of quota: both sides are counted.
-  geminiTurns = [askTool(), 429];
+  // The first request got through and the second didn't: the backup words the forecast, and both sides are counted.
+  aiCalls = [];
+  geminiTurns = [needsWeather(), 429];
   assert.equal((await j(await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token }))).provider, "workers-ai");
+  assert.match(system, /comes with a weather lookup/);
+  assert.deepEqual(aiCalls, [env.FALLBACK_LLM], "Whisper isn't needed: Gemini heard it");
   usage = (await j(await call("GET", "/v1/status", { token }))).usage;
   assert.deepEqual([usage.lite, usage.backup], [1, 2]);
 });
@@ -1635,18 +1642,18 @@ test("location: never in the logs, and never sent with Transcribe", async () => 
   const token = await owner();
   await call("POST", `${LOC}/search`, { token, json: { q: "London" } });
   await saveLondon(token);
-  geminiTurns = [askTool("Tokyo"), answer("Overcast in Tokyo.")];
+  geminiTurns = [needsWeather("Tokyo"), answer("Overcast in Tokyo.")];
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
   // Also when things fail: Open-Meteo's errors here hold the URL, and Gemini's answer isn't JSON.
   for (const mode of ["down", "timeout"] as const) {
     meteoMode = mode;
     _resetWeatherCache();
     await call("POST", `${LOC}/search`, { token, json: { q: "London" } });
-    geminiTurns = [askTool(), { parts: [{ text: '{"heard": "Rain in London", oops}' }] }];
+    geminiTurns = [needsWeather(), { parts: [{ text: '{"heard": "Rain in London", oops}' }] }];
     assert.equal((await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token })).status, 502);
   }
   await call("POST", "/v1/transcribe", { body: wav(), type: "audio/wav", token });
-  assert.doesNotMatch(JSON.stringify({ ...geminiCalls.at(-1)!.body, contents: [] }), /London|Tokyo|England|get_weather|weather|Europe/i);
+  assert.doesNotMatch(JSON.stringify({ ...geminiCalls.at(-1)!.body, contents: [] }), /London|Tokyo|England|needs_weather|weather|Europe/i);
   assert.ok(logs.some((l) => l.startsWith("open-meteo")));
   assert.doesNotMatch(logs.join("\n"), /London|Tokyo|England|51\.5|35\.7|https?:|Europe|Asia/i);
 });

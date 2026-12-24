@@ -372,8 +372,8 @@ async function live(req: Request, env: Env, url: URL, deviceId: string): Promise
   const convo = url.searchParams.get("new") === "1" ? { turns: [] } : await getConversation(env, deviceId);
   const past = convo.turns;
   const ctx = await liveContext(env, req);
-  const spent = { requests: 0 };
-  const r = await withBackup(env, (k) => gemini.live(env, k, model, wav, past, ctx, spent, lang(url)), () => backup.live(env, wav, past, ctx, lang(url)));
+  const progress: gemini.LiveProgress = { requests: 0 };
+  const r = await withBackup(env, (k) => gemini.live(env, k, model, wav, past, ctx, progress, lang(url)), () => backup.live(env, wav, past, ctx, progress.weather, lang(url)));
   const { heard, reply, title } = r.value;
   const turns = heard
     ? [...past, { role: "user" as const, text: heard }, { role: "model" as const, text: reply }]
@@ -385,7 +385,7 @@ async function live(req: Request, env: Env, url: URL, deviceId: string): Promise
   }));
   // A weather question is two Gemini requests. If only the first got through, the backup answered.
   const counts: Record<string, number> = {};
-  if (spent.requests) counts[tier] = spent.requests;
+  if (progress.requests) counts[tier] = progress.requests;
   if (r.provider !== "gemini") counts.backup = 1;
   await record(env, counts, { deviceId, turns, item: item ?? undefined });
   return json({ heard, reply, provider: r.provider, history_id: item });

@@ -3,7 +3,7 @@
 import { HttpError, type Env } from "./env.ts";
 import { fromBase64, isWav, pcmToWav, rateFromMime, toBase64 } from "./audio.ts";
 import type { Turn } from "./store.ts";
-import { WEATHER_TOOL, contextPrompt, getWeather, type LiveContext } from "./weather.ts";
+import { contextPrompt, getWeather, withForecast, type LiveContext } from "./weather.ts";
 
 /** Gemini said no for a reason the backup can cover (out of quota, overloaded, down). */
 export class GeminiUnavailable extends Error {
@@ -16,7 +16,7 @@ export class GeminiUnavailable extends Error {
 
 const base = (env: Env) => (env.GEMINI_BASE || "https://generativelanguage.googleapis.com").replace(/\/$/, "");
 
-async function call(env: Env, key: string, model: string, body: unknown): Promise<any> {
+async function call(env: Env, key: string, model: string, body: unknown, timeoutMs?: number): Promise<any> {
   let res: Response;
   const t0 = Date.now();
   try {
@@ -24,6 +24,7 @@ async function call(env: Env, key: string, model: string, body: unknown): Promis
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(body),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
   } catch (e) {
     throw new GeminiUnavailable(0, `Couldn't reach Gemini: ${(e as Error).message}`);
@@ -126,57 +127,62 @@ export interface LiveReply {
   title?: string;
 }
 
-const MAX_LOOKUPS = 3; // tool calls answered in one turn ("Paris or Rome?")
+/** What a Live turn has used and found so far. The backup continues from here if a later request fails. */
+export interface LiveProgress {
+  /** Requests Gemini answered. */
+  requests: number;
+  /** A weather question that has its forecast but no answer yet. */
+  weather?: { heard: string; forecast: Record<string, unknown> };
+}
+
+const ANSWER_TIMEOUT_MS = 20_000; // for wording a forecast; then the backup does it
 
 /**
- * One Live turn. A weather question takes two requests: Gemini asks for get_weather, the Worker runs it
- * and sends the result back. `spent.requests` counts the ones Gemini answered, also when a later one fails.
+ * One Live turn. A weather question takes two requests: Gemini asks for a forecast (needs_weather), the
+ * Worker looks it up, and a second request words the answer. Everything else takes one.
+ *
+ * This is a flag in the JSON answer and not a Gemini function on purpose. With a function and a
+ * responseSchema together, gemini-3.5-flash-lite often said "I'll check" without calling it (Dec 2026).
  */
 export async function live(
-  env: Env, key: string, model: string, wav: Uint8Array, history: Turn[], ctx: LiveContext, spent: { requests: number }, lang?: string,
+  env: Env, key: string, model: string, wav: Uint8Array, history: Turn[], ctx: LiveContext, progress: LiveProgress, lang?: string,
 ): Promise<LiveReply> {
-  const contents: { role: string; parts: any[] }[] = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
+  const past = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
   const first = history.length === 0;
-  const ask = `(Spoken question. If it is about the weather${ctx.location ? "" : " in a city I named"} and you have no get_weather result yet, call get_weather now. ` +
-    `Otherwise put what I said in heard, your answer in reply${first ? ", and a 2 to 4 word title for this conversation in title" : ""}.)`;
-  contents.push({ role: "user", parts: [audioPart(wav), { text: ask }] });
-  const properties: Record<string, unknown> = { heard: { type: "STRING" }, reply: { type: "STRING" } };
-  if (first) properties.title = { type: "STRING" };
-  const request = {
-    systemInstruction: { parts: [{ text: livePrompt(env) + (lang ? ` The user's language is probably "${lang}".` : "") + contextPrompt(ctx, true) }] },
-    contents,
-    tools: [WEATHER_TOOL],
-    generationConfig: {
-      temperature: 0.7,
-      responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties, required: ["heard", "reply"] },
-    },
-  };
-  let resp = await call(env, key, model, request);
-  spent.requests++;
+  const ask = `(Spoken question. Put what I said in heard, your answer in reply${first ? ", and a 2 to 4 word title for this conversation in title" : ""}.)`;
+  const system = (weather: "ask" | "answer") =>
+    ({ parts: [{ text: livePrompt(env) + (lang ? ` The user's language is probably "${lang}".` : "") + contextPrompt(ctx, weather) }] });
+  const answerIn = (properties: Record<string, unknown>, required: string[]) => ({
+    temperature: 0.7,
+    responseMimeType: "application/json",
+    responseSchema: { type: "OBJECT", properties, required, propertyOrdering: Object.keys(properties) },
+  });
+  const text = { type: "STRING" };
 
-  const turn = resp?.candidates?.[0]?.content;
-  const calls: any[] = (turn?.parts ?? []).filter((p: any) => p.functionCall).map((p: any) => p.functionCall);
-  if (calls.length) {
-    const results = await Promise.all(calls.map(async (c, i) => ({
-      functionResponse: {
-        ...(c.id ? { id: c.id } : {}),
-        name: c.name,
-        response: c.name !== "get_weather" ? { error: "There is no such tool." }
-          : i >= MAX_LOOKUPS ? { error: `Only ${MAX_LOOKUPS} places can be checked at once.` }
-          : await getWeather(ctx, c.args?.city),
-      },
-    })));
-    // The model's turn goes back exactly as it came: Gemini refuses it without its thoughtSignature.
-    // One round only, so the second request may not call a tool again.
-    resp = await call(env, key, model, {
-      ...request, contents: [...contents, turn, { role: "user", parts: results }], toolConfig: { functionCallingConfig: { mode: "NONE" } },
-    });
-    spent.requests++;
-  }
-  const r = parseJson<Partial<LiveReply>>(resp);
+  const resp = await call(env, key, model, {
+    systemInstruction: system("ask"),
+    contents: [...past, { role: "user", parts: [audioPart(wav), { text: ask }] }],
+    generationConfig: answerIn(
+      { heard: text, needs_weather: { type: "BOOLEAN" }, city: text, reply: text, ...(first ? { title: text } : {}) },
+      ["heard", "needs_weather", "reply"],
+    ),
+  });
+  progress.requests++;
+  const r = parseJson<Partial<LiveReply> & { needs_weather?: boolean; city?: string }>(resp);
   const out: LiveReply = { heard: r.heard ?? "", reply: r.reply ?? "" };
   if (first && r.title) out.title = r.title;
+  if (r.needs_weather !== true || !out.heard) return out;
+
+  // `heard` stays what the first request heard. The second gets it as text, so it needs no audio.
+  const forecast = await getWeather(ctx, r.city, out.heard);
+  progress.weather = { heard: out.heard, forecast };
+  const answer = await call(env, key, model, {
+    systemInstruction: system("answer"),
+    contents: [...past, { role: "user", parts: [{ text: withForecast(out.heard, forecast) }] }],
+    generationConfig: answerIn({ reply: text }, ["reply"]),
+  }, ANSWER_TIMEOUT_MS);
+  progress.requests++;
+  out.reply = parseJson<Partial<LiveReply>>(answer).reply ?? "";
   return out;
 }
 
