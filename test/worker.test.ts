@@ -263,6 +263,10 @@ test("live keeps a short conversation history, and new=1 resets it", async () =>
   assert.equal(a.reply, "It's about 9 PM in Tokyo.");
   await call("POST", "/v1/live", { body: wav(), type: "audio/wav", token });
   assert.equal(geminiCalls.at(-1)!.body.contents.length, 3, "1 earlier question + answer + new audio");
+  const [earlier, , now] = geminiCalls.at(-1)!.body.contents;
+  assert.match(earlier.parts[0].text, /^\(Earlier question, already answered\) /);
+  assert.equal(now.parts[0].text, "New recording:");
+  assert.ok(now.parts[1].inlineData);
   await call("POST", "/v1/live?new=1", { body: wav(), type: "audio/wav", token });
   assert.equal(geminiCalls.at(-1)!.body.contents.length, 1);
 });
