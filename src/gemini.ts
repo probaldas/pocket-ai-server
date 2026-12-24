@@ -149,7 +149,9 @@ export async function live(
 ): Promise<LiveReply> {
   const past = history.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
   const first = history.length === 0;
-  const ask = `(Spoken question. Put what I said in heard, your answer in reply${first ? ", and a 2 to 4 word title for this conversation in title" : ""}.)`;
+  // Without the second sentence, "And on Saturday?" sometimes came back as the previous question.
+  const ask = `(Spoken question. Put what I said in heard${first ? "" : ": only the words in this recording, never an earlier question"}. ` +
+    `Put your answer in reply${first ? ", and a 2 to 4 word title for this conversation in title" : ""}.)`;
   const system = (weather: "ask" | "answer") =>
     ({ parts: [{ text: livePrompt(env) + (lang ? ` The user's language is probably "${lang}".` : "") + contextPrompt(ctx, weather) }] });
   const answerIn = (properties: Record<string, unknown>, required: string[]) => ({

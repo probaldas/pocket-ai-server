@@ -210,8 +210,8 @@ second call.
 **Weather, date and time.** Live knows the date and time, and can look up the weather: "Will I need an
 umbrella tomorrow?", "What's the weather in Tokyo?". Save your city once and every device uses it: in
 Memo, on the dashboard, or on the setup page right after pairing. With none saved, Live asks which
-city. A weather question takes two Gemini requests instead of one. The backup can't check the weather,
-and says so. Live can't look up news, traffic or shops.
+city. A weather question takes two Gemini requests instead of one. The backup can't look up the weather
+by itself, and says so. Live can't look up news, traffic or shops.
 
 Weather data by [Open-Meteo.com](https://open-meteo.com/), free for non-commercial use, under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
