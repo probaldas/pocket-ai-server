@@ -47,6 +47,7 @@ const IC = {
   watch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6.5"/><path d="M12 9v3l2 1.5M9 5.5 9.5 2h5l.5 3.5M9 18.5 9.5 22h5l.5-3.5"/></svg>`,
   phone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>`,
   laptop: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>`,
+  pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11.5a7 7 0 0 0-14 0C5 14.9 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>`,
   key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M14 9l2 2"/></svg>`,
 };
 
@@ -169,11 +170,14 @@ function signInPage() {
   const params = new URLSearchParams(location.search);
   let tab = params.get("c") ? "watch" : "memo";
   let poll = null;
+  // Where to go once signed in: "/" or, when /history showed this page, "/history".
+  const next = document.body.dataset.next || "/";
+  const forHistory = next === "/history";
   const stopPoll = () => { clearTimeout(poll); poll = null; };
 
   const shell = (inner) => `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI</div><span class="pill"><span class="dot"></span>${esc(WORKER)} · online</span></nav>
-<div class="signin"><h1>Sign in to <span class="serif grad">${esc(WORKER)}</span></h1>
-<p class="lede" style="margin-inline:auto">Approve this browser from a device that's already yours. Nothing on this page works without it.</p>
+<div class="signin"><h1>Sign in to <span class="serif grad">${forHistory ? "your history" : esc(WORKER)}</span></h1>
+<p class="lede" style="margin-inline:auto">Approve this browser from a device that's already yours. ${forHistory ? "You'll see the history from all your devices." : "Nothing on this page works without it."}</p>
 <div class="card beam">${inner}</div></div><p class="foot">Pocket AI Server · open source, running in your own Cloudflare account</p></div>`;
 
   const tabs = () => `<div class="tabs" role="tablist">
@@ -199,7 +203,7 @@ function signInPage() {
       app.innerHTML = shell(`${tabs()}<ol class="steps"><li><span>On the watch, open <b>AI › Web sign-in</b></span></li>
 <li><span>On a phone, scan the QR it shows. On a computer, type the code below it.</span></li></ol>
 <div class="field"><input id="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="Code from the watch" value="${esc(params.get("c") || "")}"><button class="btn primary" id="go">Sign in</button></div>
-<div class="msg" id="msg">The code works once, for 5 minutes.</div><div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
+<div class="msg" id="msg">The code works once, for 5 minutes.</div>${forHistory ? `<p class="muted">On your phone, you can also open <b>AI › Recent › All on phone</b> on the watch and scan its QR. That shows only that watch's history.</p>` : ""}<div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
       $("#go").onclick = () => submit({ code: $("#code").value });
       $("#code").onkeydown = (e) => { if (e.key === "Enter") $("#go").click(); };
       if (params.get("c")) { history.replaceState(null, "", "/"); submit({ code: params.get("c") }); }
@@ -225,7 +229,7 @@ function signInPage() {
         if (Date.now() > until) return expired("This code expired.");
         try {
           const p = await api("/memo/poll", { id: r.id, secret: r.secret });
-          if (p.status === "approved") { msg.className = "msg ok"; msg.textContent = "Approved. Opening your dashboard…"; location.replace("/"); return; }
+          if (p.status === "approved") { msg.className = "msg ok"; msg.textContent = `Approved. Opening your ${forHistory ? "history" : "dashboard"}…`; location.replace(next); return; }
           if (p.status === "declined") return expired("Memo declined this sign-in.");
           if (p.status === "expired") return expired("This code expired.");
         } catch { /* network blip: keep waiting */ }
@@ -243,7 +247,7 @@ function signInPage() {
   async function submit(body) {
     const msg = $("#msg"), go = $("#go");
     go.disabled = true; msg.className = "msg"; msg.textContent = "Checking…";
-    try { await api("/signin", body); msg.className = "msg ok"; msg.textContent = "Signed in."; location.replace("/"); }
+    try { await api("/signin", body); msg.className = "msg ok"; msg.textContent = "Signed in."; location.replace(next); }
     catch (e) { msg.className = "msg err"; msg.textContent = e.message; go.disabled = false; }
   }
   draw();
@@ -256,11 +260,12 @@ const state = { days: 7, overview: null, devices: null };
 async function dashboard() {
   app.innerHTML = `<div class="wrap"><nav><div class="logo"><i></i>Pocket AI <span class="muted">/ ${esc(WORKER)}</span></div><span class="who" id="who"></span><button class="btn sm" id="signout">Sign out</button></nav>
 <div id="hero"><p class="muted">Loading…</p></div>
-<section id="cf"></section><section id="gm"></section><section id="devs"></section>
+<section id="loc"></section><section id="cf"></section><section id="gm"></section><section id="devs"></section>
 <p class="foot">Cloudflare numbers come from Cloudflare. Gemini numbers are your Worker's own estimates.</p></div>`;
   $("#signout").onclick = async () => { try { await api("/signout", {}); } finally { location.replace("/"); } };
   try { state.overview = await api("/overview"); } catch (e) { $("#hero").innerHTML = `<div class="alert bad"><div><b>Couldn't load</b><p>${esc(e.message)}</p></div></div>`; return; }
   hero();
+  loadLocation();
   loadMetrics();
   loadDevices();
 }
@@ -356,6 +361,57 @@ function drawGemini(m) {
   const backup = m.backup_on ? `<div style="height:18px"></div><div class="meter"><div class="lbl">Answered by the Workers AI backup today</div><div class="row"><b>${num(t.backup)}</b><span>when Gemini was busy or out of quota</span></div></div>` : "";
   root.innerHTML = head + `<div class="grid g2">${chart.html}<div class="card"><header><h3>Today</h3><span class="muted">against the limits in your config</span></header>${quota}${backup}</div></div>`;
   chart.mount();
+}
+
+// ---------------- location ----------------
+
+const placeRest = (p) => [p.region, p.country].filter((s, i, all) => s && s !== p.name && all.indexOf(s) === i).join(", ");
+
+async function loadLocation() {
+  try { drawLocation((await api("/location")).location); } catch (e) { $("#loc").innerHTML = errBox(e.message); }
+}
+
+function drawLocation(l) {
+  const root = $("#loc");
+  root.innerHTML = `<div class="sechead"><div><h2>Location</h2><p class="muted">Lets Live answer questions about the weather and your local time, on every device.</p></div></div>
+<div class="card"><div class="dev"><span class="ibox">${IC.pin}</span><div class="t">${l
+    ? `<b>${esc(l.name)}</b><span>${esc([placeRest(l), l.timezone.replace(/_/g, " ") + " time"].filter(Boolean).join(" · "))}</span>`
+    : `<b>No location saved</b><span>Live asks which city you mean.</span>`}</div>
+<div class="acts">${l ? `<button class="btn sm" id="loc-set">Change</button><button class="btn sm danger" id="loc-rm">Remove</button>` : `<button class="btn sm primary" id="loc-set">Choose a city</button>`}</div></div>
+<p class="muted fine">Saved on your Worker, rounded to about 10 km. Gemini gets the name, never the coordinates. Weather data by <a href="https://open-meteo.com/" rel="noreferrer">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>).</p></div>`;
+  $("#loc-set").onclick = pickCity;
+  if (l) $("#loc-rm").onclick = async () => {
+    if (!(await ask("Remove your location?", "Live won't know where you are, and asks for a city when you ask about the weather.", "Remove"))) return;
+    try { drawLocation((await api("/location/remove", {})).location); } catch (e) { ask("Couldn't remove", esc(e.message), "OK", false); }
+  };
+}
+
+/** Search for a city and pick a real match. What was typed is never saved. */
+function pickCity() {
+  const s = sheet(`<h3>Choose a city</h3><form class="find"><input id="city" type="search" maxlength="80" autocomplete="off" placeholder="London" aria-label="City"><button class="btn sm primary">Search</button></form>
+<div class="msg" id="city-msg" role="status"></div><div class="places" id="places"></div><div class="acts"><button class="btn sm" id="city-no">Cancel</button></div>`);
+  const msg = (t, c = "") => { const m = $("#city-msg", s); m.textContent = t; m.className = "msg " + c; };
+  const list = $("#places", s);
+  $("#city", s).focus();
+  $("#city-no", s).onclick = () => s.remove();
+  let turn = 0;
+  $("form", s).onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $("#city", s).value.trim(), mine = ++turn;
+    if (!q) return;
+    list.innerHTML = ""; msg("Searching…");
+    try {
+      const { places } = await api("/location/search", { q, lang: navigator.language });
+      if (mine !== turn) return;
+      msg(places.length ? "" : "No city found. Check the spelling, or try a bigger city nearby.");
+      list.innerHTML = places.map((p) => `<button type="button" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span>${esc(placeRest(p))}</span></button>`).join("");
+      $$("button", list).forEach((b) => (b.onclick = async () => {
+        $$("button", list).forEach((x) => (x.disabled = true)); msg("Saving…");
+        try { const r = await api("/location", { place_id: +b.dataset.id, lang: navigator.language }); s.remove(); drawLocation(r.location); }
+        catch (err) { msg(err.message, "err"); $$("button", list).forEach((x) => (x.disabled = false)); }
+      }));
+    } catch (err) { if (mine === turn) msg(err.message, "err"); }
+  };
 }
 
 // ---------------- devices ----------------

@@ -11,6 +11,7 @@ conversations, reads replies aloud and keeps a searchable history of everything,
 ```
 watch / phone app ──(device token)──▶ your Worker ──(your Gemini key)──▶ Gemini
                                           ├── backup: Cloudflare Workers AI
+                                          ├── weather: Open-Meteo
                                           ├── KV: settings, token hashes, usage
                                           └── D1: notes history
 ```
@@ -188,6 +189,9 @@ the QR code it shows. The code works once, for 5 minutes, and signs that browser
   (like `K7QM-4TZP`) on a computer. It works once, for 5 minutes.
 - **Your Gemini key**: the way back in if no watch or Memo is signed in any more.
 
+The history page (`/history`) offers the same three when you're signed out, then shows
+the history from all your devices.
+
 ## Features
 
 ### Transcribe
@@ -205,6 +209,15 @@ Gemini at all.
 Push to talk. The Worker sends back what it heard and a short spoken reply. It remembers about ten
 minutes of the conversation. Text comes first, so captions show up straight away. The audio is a
 second call.
+
+**Weather, date and time.** Live knows the date and time, and can look up the weather: "Will I need an
+umbrella tomorrow?", "What's the weather in Tokyo?". Save your city once and every device uses it: in
+Memo, on the dashboard, or on the setup page right after pairing. With none saved, Live asks which
+city. A weather question takes two Gemini requests instead of one. The backup can't look up the weather
+by itself, and says so. Live can't look up news, traffic or shops.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), free for non-commercial use, under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ### Speech
 
@@ -249,6 +262,7 @@ Your Worker's home page, for you only (see [A browser](#a-browser) to sign in):
   same key elsewhere); AI Studio has the exact ones. Google only offers usage data through an API to
   projects with billing, and turning billing on moves a key to the paid tier, so the Worker doesn't
   use it.
+- **Location**: the city Live uses for the weather and the time. Search and pick, change or remove it.
 - **Devices**: watches, apps and browsers, in three lists. Rename, unpair or revoke them. If removing
   one would leave no watch or Memo that can sign you in, it warns you first.
 
@@ -327,6 +341,16 @@ npm run dev:local
   previews can't burn it.
 - **Logs** hold timings, token counts and error codes, never prompts, transcripts or keys.
   Cloudflare shows the `Authorization` header as `REDACTED`.
+- **Your location** is optional: one approximate place, saved in your Worker's KV (`cfg:location`) as a
+  name, a time zone and coordinates rounded to about 10 km. It's never logged. Transcribe doesn't use it.
+  - **Open-Meteo** gets the city you search for, and the rounded coordinates when you ask about the
+    weather. The request comes from your Worker, without your name or your devices' addresses. Their logs
+    can hold coordinates for up to 90 days ([terms](https://open-meteo.com/en/terms)).
+  - **Gemini**, or the Workers AI backup, gets the place name, time zone and forecast with each Live
+    question, never the coordinates.
+  - With none saved, Live uses the time zone Cloudflare guesses for each request, for the date and time
+    only. It isn't stored.
+  - Remove it in Memo's settings or on the dashboard, and it's deleted at once.
 - **What Google sees.** Audio and text go to Gemini to be processed. Google's free-tier terms let
   Google review free-tier prompts, so don't dictate passwords or anything you'd regret.
 
@@ -372,6 +396,8 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
   Then delete the key in Google AI Studio and make a new one.
 - **All history**: **Delete all** in the history settings, or
   `npx wrangler d1 execute pocket-ai-history --remote --command "DELETE FROM items"`.
+- **Your location**: **Remove** on the dashboard or in Memo's settings, or
+  `npx wrangler kv key delete --namespace-id <id> --remote "cfg:location"`.
 - **Remove the Worker completely**: `npx wrangler delete`, then delete the KV namespace and D1
   database in the Cloudflare dashboard.
 
@@ -384,6 +410,7 @@ Workers Logs are on: 200,000 lines a day for free, kept for 3 days.
 | Workers CPU | 10 ms per request | Waiting for Gemini doesn't count. Audio is encoded with native code to stay inside it. |
 | KV writes | 1,000 a day | Each AI request does at most one KV write. |
 | D1 | 5 GB, 100,000 row writes a day | A note is 2 to 3 KB, so that's over a million notes. |
+| Open-Meteo | 10,000 calls a day, non-commercial | A weather question makes one or two. Forecasts are reused for 10 minutes. |
 | Workers AI | 10,000 neurons a day | Enough for a good number of backup requests. |
 
 ## Troubleshooting
@@ -424,6 +451,9 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/tokens.ts` | Setup codes and device tokens (hashes only). |
 | `src/gemini.ts` | Gemini calls: transcribe, live reply, text to speech. |
 | `src/workersai.ts` | The Workers AI backup. |
+| `src/weather.ts` | What Live knows about the date and place, and its weather lookup. |
+| `src/location.ts` | The saved location: checks, storage and its API. |
+| `src/openmeteo.ts` | Open-Meteo: city search and forecasts. |
 | `src/audio.ts` | WAV helpers. |
 | `src/store.ts` | KV: the key, usage counters and the short Live context. |
 | `src/history.ts` | D1: tables, saving, search, sign-in codes, sessions, rate limits, clean-up. |
@@ -433,7 +463,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 | `src/web-auth.ts` | Dashboard sign-in: the watch's code and the Memo QR. |
 | `src/analytics.ts` | The dashboard's numbers: Cloudflare's analytics, and the Worker's own Gemini counts. |
 | `src/qr.ts` | QR codes as SVG (uqr). |
-| `public/` | Styles, the history and dashboard scripts, and the fonts (Urbanist, Inter, Instrument Serif; all OFL). |
+| `public/` | Styles (`dashboard.css` for every page, plus `history.css`), the history and dashboard scripts, and the fonts (Inter, Instrument Serif; both OFL). |
 | `scripts/setup.mjs`, `scripts/setup-lib.mjs` | `npm run setup`. |
 | `test/` | `npm test`. |
 | `API.md` | The HTTP API. |
@@ -441,7 +471,7 @@ a route, a field or an error code. A breaking change needs a firmware or app rel
 ## License
 
 [MIT](LICENSE). The fonts in `public/` are under the
-[SIL Open Font License 1.1](https://openfontlicense.org): Urbanist by the Urbanist Project Authors,
-Inter by the Inter Project Authors, and Instrument Serif by the Instrument Serif Project Authors.
-The dashboard's look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
+[SIL Open Font License 1.1](https://openfontlicense.org): Inter by the Inter Project Authors, and
+Instrument Serif by the Instrument Serif Project Authors.
+The pages' look follows [Slopstrap](https://slopstrap.mikelacher.com/), rewritten as plain CSS.
 QR codes are drawn with [uqr](https://github.com/unjs/uqr) (MIT).

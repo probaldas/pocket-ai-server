@@ -4,9 +4,10 @@
 
 import { HttpError, type Env } from "./env.ts";
 import { fromBase64, isWav, toBase64 } from "./audio.ts";
-import { livePrompt, type LiveReply, type Transcript } from "./gemini.ts";
+import { livePrompt, type LiveProgress, type LiveReply, type Transcript } from "./gemini.ts";
 import type { Turn } from "./store.ts";
 import { isNoSpeech } from "./speech.ts";
+import { contextPrompt, withForecast, type LiveContext } from "./weather.ts";
 
 function ai(env: Env): Ai {
   if (!env.AI) throw new HttpError(503, "no_backup", "The Workers AI backup isn't set up.");
@@ -42,12 +43,14 @@ export async function transcribe(env: Env, wav: Uint8Array, lang?: string): Prom
   return m ? { title: m[1].trim(), original, clean: m[2].trim() || original } : { title: "", original, clean: out || original };
 }
 
-export async function live(env: Env, wav: Uint8Array, history: Turn[], lang?: string): Promise<LiveReply> {
-  const heard = await stt(env, wav, lang);
+/** `weather`: Gemini already heard the question and the forecast is here, so only the wording is left. */
+export async function live(env: Env, wav: Uint8Array, history: Turn[], ctx: LiveContext, weather: LiveProgress["weather"], lang?: string): Promise<LiveReply> {
+  const heard = weather?.heard ?? (await stt(env, wav, lang));
   if (!heard) return { heard: "", reply: "Sorry, I didn't catch that." };
   const msgs = history.map((t) => ({ role: t.role === "model" ? "assistant" : "user", content: t.text }));
-  msgs.push({ role: "user", content: heard });
-  return { heard, reply: await chat(env, livePrompt(env), msgs) };
+  msgs.push({ role: "user", content: weather ? withForecast(heard, weather.forecast) : heard });
+  // The small model isn't reliable at asking for a lookup, so without a forecast it says it can't check.
+  return { heard, reply: await chat(env, livePrompt(env) + contextPrompt(ctx, weather ? "answer" : "none"), msgs) };
 }
 
 /** Returns audio bytes and their type. Asks for WAV; Aura may still send MP3. */

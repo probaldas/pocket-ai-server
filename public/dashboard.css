@@ -144,7 +144,7 @@ td.num,th.num{text-align:right}
 .qr .code svg{display:block;width:100%;height:100%}
 .match{font-size:3rem;font-weight:700;letter-spacing:.04em;line-height:1}
 @media(max-width:520px){.qr{grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center}}
-.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
+.steps{text-align:left;margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
 .steps li{counter-increment:s;display:flex;gap:12px;align-items:baseline;color:var(--muted);font-size:15px}
 .steps li::before{content:counter(s);flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:rgba(168,85,247,.16);color:#ddd6fe;font-size:12px;font-weight:700}
 .steps b{color:var(--fg);font-weight:600}
@@ -163,4 +163,27 @@ td.num,th.num{text-align:right}
 .sheet h3{font-size:1.2rem;margin-bottom:6px}
 .sheet .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
 .sheet input{width:100%;min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--line2);background:rgba(2,6,23,.7);margin-top:10px}
+.sheet .find{display:flex;gap:10px;align-items:center;margin-top:12px}
+.sheet .find input{flex:1;margin-top:0;font-size:16px}
+.sheet .find .btn{min-height:46px}
+.places button{display:block;width:100%;min-height:52px;padding:8px 4px;text-align:left;background:none;border:0;border-top:1px solid var(--line);cursor:pointer}
+.places button:first-child{border-top:0}
+.places button:hover b{color:#c4b5fd}
+.places button:disabled{opacity:.5}
+.places b,.places span{display:block}
+.places b{font-weight:600}
+.places span{color:var(--muted);font-size:13px}
+.fine{margin:10px 0 0;font-size:13px}
+
+/* setup page (/s/<code>) */
+.setup .lede{margin-inline:auto}
+.setup .card+.card{margin-top:16px}
+.setup .btn.wide{width:100%;margin-top:14px}
+.setup .field .btn{flex:none}
+.setup .flat{margin:0}
+.setup #city{font-family:var(--sans)}
+.setup .fine{margin-top:14px}
+.ibox.ok{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.32);box-shadow:none;color:#6ee7b7}
+[hidden]{display:none!important}
+@media(max-width:520px){#loc .dev{flex-wrap:wrap}#loc .t{flex:1 0 60%}#loc .acts{width:100%}#loc .acts .btn{flex:1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

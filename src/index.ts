@@ -20,6 +20,7 @@
 // Dashboard sign-in from the watch: POST /v1/web/link -> { code, url, expires_in }, GET /v1/web/link/<code> -> { status }
 // Dashboard: GET / (owner only) + /dashboard/api/* (see dashboard-api.ts)
 // Phone pages: GET /s/<code>, POST /s/<code> {key}, GET /s/<code>/devices, POST /s/<code>/unpair {id}
+//              POST /s/<code>/location/search, POST /s/<code>/location (only with the grant a good key just returned)
 //              GET /history (sign in with ?c=<code> from the watch QR) + /history/api/*
 
 import { HttpError, json, type Env } from "./env.ts";
@@ -34,6 +35,8 @@ import {
 } from "./tokens.ts";
 import { expiredPage, setupPage } from "./setup-page.ts";
 import { dashboard } from "./dashboard-api.ts";
+import { getLocation, locationApi } from "./location.ts";
+import { liveContext } from "./weather.ts";
 import * as web from "./web-auth.ts";
 import { MIN_SPEECH_SECONDS, isNoSpeech, wavDuration } from "./speech.ts";
 
@@ -73,6 +76,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   // ---- phone pages ----
   const s = /^\/s\/(\d{6})(\/devices|\/unpair)?$/.exec(p);
   if (s) return phone(req, env, s[1], s[2] ?? "");
+  const sl = /^\/s\/(\d{6})\/location(\/search)?$/.exec(p);
+  if (sl && m === "POST") return setupLocation(req, env, sl[1], sl[2] ?? "");
   if (p === "/history" || p.startsWith("/history/")) return historyPhone(req, env, url);
 
   // ---- AI (watch side, needs a device token) ----
@@ -252,7 +257,32 @@ async function submitKey(req: Request, env: Env, pairing: Pairing): Promise<Resp
   // The same watch pairing again (same hw) keeps its id, name and history.
   if (!pairing.trustedDevice) pairing.token = (await pairDevice(env, "Watch", pairing.hw)).token;
   await savePairing(env, pairing);
-  return json({ ok: true, message });
+  // A new device's setup page offers to save a location once, if there is none yet.
+  const grant = !pairing.trustedDevice && !(await getLocation(env)) ? await newLocationGrant(env, pairing.code) : undefined;
+  return json({ ok: true, message, ...(grant ? { location_grant: grant } : {}) });
+}
+
+// The right to save a location from the setup page. The 6-digit code alone is no proof, and the pairing is
+// gone as soon as the watch collects its token, so a good key returns a random grant to that page only.
+// Stored as a hash, good for 10 minutes and one save.
+const GRANT_TTL_SECONDS = 600;
+const grantKey = async (code: string, grant: string) => `locgrant:${await sha256hex(`${code}:${grant}`)}`;
+
+async function newLocationGrant(env: Env, code: string): Promise<string> {
+  const grant = base64url(randomBytes(24));
+  await env.KV.put(await grantKey(code, grant), "1", { expirationTtl: GRANT_TTL_SECONDS });
+  return grant;
+}
+
+async function setupLocation(req: Request, env: Env, code: string, sub: string): Promise<Response> {
+  const grant = req.headers.get("x-location-grant") ?? "";
+  const key = await grantKey(code, grant);
+  if (!grant || !(await env.KV.get(key))) {
+    return json({ error: "forbidden", message: "This page can't save a location any more. Use Memo or the dashboard." }, 403);
+  }
+  const res = await locationApi(req, env, sub);
+  if (sub === "" && res.ok) await env.KV.delete(key);
+  return res;
 }
 
 // ---------------- AI ----------------
@@ -341,7 +371,9 @@ async function live(req: Request, env: Env, url: URL, deviceId: string): Promise
   const { tier, model } = pickModel(env, url);
   const convo = url.searchParams.get("new") === "1" ? { turns: [] } : await getConversation(env, deviceId);
   const past = convo.turns;
-  const r = await withBackup(env, (k) => gemini.live(env, k, model, wav, past, lang(url)), () => backup.live(env, wav, past, lang(url)));
+  const ctx = await liveContext(env, req);
+  const progress: gemini.LiveProgress = { requests: 0 };
+  const r = await withBackup(env, (k) => gemini.live(env, k, model, wav, past, ctx, progress, lang(url)), () => backup.live(env, wav, past, ctx, progress.weather, lang(url)));
   const { heard, reply, title } = r.value;
   const turns = heard
     ? [...past, { role: "user" as const, text: heard }, { role: "model" as const, text: reply }]
@@ -351,7 +383,11 @@ async function live(req: Request, env: Env, url: URL, deviceId: string): Promise
   const item = await saveSafely(() => history.saveLiveTurn(env, deviceId, {
     item: convo.item, title, q: heard, a: reply, seconds: history.wavSeconds(wav.length), model: used,
   }));
-  await record(env, { [used]: 1 }, { deviceId, turns, item: item ?? undefined });
+  // A weather question is two Gemini requests. If only the first got through, the backup answered.
+  const counts: Record<string, number> = {};
+  if (progress.requests) counts[tier] = progress.requests;
+  if (r.provider !== "gemini") counts.backup = 1;
+  await record(env, counts, { deviceId, turns, item: item ?? undefined });
   return json({ heard, reply, provider: r.provider, history_id: item });
 }
 
