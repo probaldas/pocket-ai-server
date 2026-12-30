@@ -177,7 +177,7 @@ again.
 
 ### A browser
 
-**Your notes** (`/history`): on the watch, open **AI › Recent** and choose **All on phone**. Scan
+**Your notes** (`/history`): on the watch, open **AI › History** and scan
 the QR code it shows. The code works once, for 5 minutes, and signs that browser in for 30 days.
 
 **The dashboard** (your Worker's address, `/`): only you can open it. Sign the browser in with one of:

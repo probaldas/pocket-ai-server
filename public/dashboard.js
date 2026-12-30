@@ -204,7 +204,7 @@ function signInPage() {
       app.innerHTML = shell(`${tabs()}<ol class="steps"><li><span>On the watch, open <b>AI › Configure › Web sign-in</b></span></li>
 <li><span>On a phone, scan the QR it shows. On a computer, type the code above it.</span></li></ol>
 <div class="field"><input id="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="Code from the watch" value="${esc(params.get("c") || "")}"><button class="btn primary" id="go">Sign in</button></div>
-<div class="msg" id="msg">The code works once, for 5 minutes.</div>${forHistory ? `<p class="muted">On your phone, you can also open <b>AI › Recent › All on phone</b> on the watch and scan its QR. That shows only that watch's history.</p>` : ""}<div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
+<div class="msg" id="msg">The code works once, for 5 minutes.</div>${forHistory ? `<p class="muted">On your phone, you can also open <b>AI › History</b> on the watch and scan its QR. That shows only that watch's history.</p>` : ""}<div class="alt">Lost your devices? <button data-tab="key">Use your Gemini key</button></div>`);
       $("#go").onclick = () => submit({ code: $("#code").value });
       $("#code").onkeydown = (e) => { if (e.key === "Enter") $("#go").click(); };
       if (params.get("c")) { history.replaceState(null, "", "/"); submit({ code: params.get("c") }); }
