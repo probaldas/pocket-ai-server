@@ -25,8 +25,7 @@ const top = `<div class="top"><div class="logo"><i></i>Pocket AI</div></div>`;
 
 function stepsCard(): string {
   return `<div class="card"><ol class="steps">
-<li><span>On the watch, open <b>AI › Recent</b></span></li>
-<li><span>Tap <b>All on phone</b></span></li>
+<li><span>On the watch, open <b>AI › History</b></span></li>
 <li><span>Scan the code with your camera</span></li>
 </ol></div>`;
 }
